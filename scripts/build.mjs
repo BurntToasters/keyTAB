@@ -68,6 +68,7 @@ export function buildRelease() {
   run("ditto", [builtApp, app]);
   const architectures = output("lipo", ["-archs", path.join(app, "Contents/MacOS/KeyTab")]).split(/\s+/).sort();
   if (architectures.join(" ") !== "arm64 x86_64") throw new Error(`release executable is not universal: ${architectures.join(" ")}`);
+  run("python3", [path.join(root, "scripts/l10n/check_sparkle_update_titles.py"), path.join(app, "Contents/Frameworks/Sparkle.framework/Sparkle")]);
   const identity = process.env.KEYTAB_SIGNING_IDENTITY || "Developer ID Application";
   signRelease(app, identity);
   run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
