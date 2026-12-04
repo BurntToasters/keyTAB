@@ -17,5 +17,6 @@ KeyTab vendors its build dependencies so a release tag contains the source actua
 - Copyright: ShortcutRecorder Contributors, as identified in the vendored source headers
 - License: Creative Commons Attribution 4.0 International
 - Exact upstream license: `resources/licenses/ShortcutRecorder-LICENSE.txt`
+- Modified by KeyTab: `Package.swift` lowers `swift-tools-version` from 5.9 to 5.8. All other files match the copy vendored by AltTab v11.11.0 (source recorded in `vendor/ShortcutRecorder/UPSTREAM`).
 
 No AppCenter SDK, analytics SDK, telemetry client, license service, or bundled Apple font is included in KeyTab.
