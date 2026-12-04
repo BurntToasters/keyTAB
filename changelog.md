@@ -1,5 +1,40 @@
 # KeyTab changelog
 
+## 1.0.2
+
+KeyTab 1.0.2 is based on AltTab 11.11.0.
+
+### Features
+
+* App exceptions can now show only the windows whose titles contain chosen keywords, with the new "Window title does not contain" option.
+
+### Bug Fixes
+
+* The close window and quit app shortcuts act on the right window even after a quick key release.
+* Rapid Tab presses are counted together while the Mac is busy.
+* Finder tabs with shared titles are found again after restarting KeyTab.
+* KeyTab's Settings and About windows appear in the window switcher.
+* App icons keep their recent order after a full-screen preview (AltTab #6197).
+* Long titles stay inside the switcher when icon rows change.
+* Newly opened Finder tabs stay with their own window.
+* The selected window stays selected when other windows change.
+* Window buttons stay under the pointer on busy thumbnail grids.
+* The right thumbnail refreshes after filtering windows.
+* Switching back after a quick Mission Control switch returns to the right window (AltTab #6205).
+* Update messages show the right text on Intel Macs (AltTab #6184).
+* Switching back works correctly when an app focuses a different window.
+
+### Performance
+
+* The display delay is honored when macOS handles a shortcut late.
+* Large window grids show sooner.
+* Less CPU use at startup and when finding new windows.
+* Less CPU use when laying out and reopening window grids.
+
+### Changes
+
+* The "Show the search hint" switch is removed from "Shortcuts when active". The hint still turns itself off once you use search.
+
 ## 1.0.1
 
 KeyTab 1.0.1 is based on AltTab 11.10.2.
@@ -75,7 +110,40 @@ First KeyTab release. KeyTab is a free, GPL-3.0-only fork of AltTab, based on Al
 # AltTab upstream history (provenance)
 
 <details>
-<summary>AltTab release notes up to 11.10.2, the version KeyTab is based on</summary>
+<summary>AltTab release notes up to 11.11.0, the version KeyTab is based on</summary>
+
+## [11.11.0](https://github.com/lwouis/alt-tab-macos/compare/v11.10.2...v11.11.0) (2026-12-03)
+
+
+### Bug Fixes
+
+* close the selected window or quit its app after a quick release ([cbc77fc](https://github.com/lwouis/alt-tab-macos/commit/cbc77fc))
+* count rapid Tab presses together while the Mac is busy ([246d2ed](https://github.com/lwouis/alt-tab-macos/commit/246d2ed))
+* find Finder tabs with shared titles after restarting AltTab ([4e11cc7](https://github.com/lwouis/alt-tab-macos/commit/4e11cc7))
+* include AltTab Settings and About in the window switcher ([63ec865](https://github.com/lwouis/alt-tab-macos/commit/63ec865))
+* keep app icons in recent order after a full-screen preview ([64ace4f](https://github.com/lwouis/alt-tab-macos/commit/64ace4f)), closes [#6197](https://github.com/lwouis/alt-tab-macos/issues/6197)
+* keep long titles inside the switcher when icon rows change ([ef1472d](https://github.com/lwouis/alt-tab-macos/commit/ef1472d))
+* keep newly opened Finder tabs with their own window ([434d53f](https://github.com/lwouis/alt-tab-macos/commit/434d53f))
+* keep the selected window when other windows change ([dcedfab](https://github.com/lwouis/alt-tab-macos/commit/dcedfab))
+* keep window buttons under the pointer on busy thumbnail grids ([8484b3a](https://github.com/lwouis/alt-tab-macos/commit/8484b3a))
+* refresh the right thumbnail after filtering windows ([b4e2ad5](https://github.com/lwouis/alt-tab-macos/commit/b4e2ad5))
+* remove the search hint toggle from settings ([90507d8](https://github.com/lwouis/alt-tab-macos/commit/90507d8))
+* return to the right window after a quick Mission Control switch ([2b7c765](https://github.com/lwouis/alt-tab-macos/commit/2b7c765)), closes [#6205](https://github.com/lwouis/alt-tab-macos/issues/6205)
+* show the right update message on Intel Macs ([fd1031a](https://github.com/lwouis/alt-tab-macos/commit/fd1031a)), closes [#6184](https://github.com/lwouis/alt-tab-macos/issues/6184)
+* switch back correctly when an app focuses a different window ([954070c](https://github.com/lwouis/alt-tab-macos/commit/954070c))
+
+
+### Features
+
+* show only windows whose titles match keywords for a chosen app ([96c8369](https://github.com/lwouis/alt-tab-macos/commit/96c8369))
+
+
+### Performance Improvements
+
+* honor the display delay when the Mac handles a shortcut late ([aed9514](https://github.com/lwouis/alt-tab-macos/commit/aed9514))
+* show large window grids sooner ([32c2660](https://github.com/lwouis/alt-tab-macos/commit/32c2660))
+* use less CPU at startup and when finding new windows ([cfd6d32](https://github.com/lwouis/alt-tab-macos/commit/cfd6d32))
+* use less CPU when laying out and reopening window grids ([a8c4334](https://github.com/lwouis/alt-tab-macos/commit/a8c4334))
 
 ## [11.10.2](https://github.com/lwouis/alt-tab-macos/compare/v11.10.1...v11.10.2) (2026-11-16)
 

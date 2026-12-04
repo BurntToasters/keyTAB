@@ -1,33 +1,6 @@
 import Cocoa
 import ShortcutRecorder
 
-enum ExceptionHidePreference: String, Codable {
-    case none = "0"
-    case always = "1"
-    case whenNoOpenWindow = "2"
-    case windowTitleContains = "3"
-}
-
-enum ExceptionIgnorePreference: String, Codable {
-    case none = "0"
-    case always = "1"
-    case whenFullscreen = "2"
-}
-
-struct ExceptionEntry: Codable {
-    var bundleIdentifier: String
-    var hide: ExceptionHidePreference
-    var ignore: ExceptionIgnorePreference
-    var windowTitleContains: [String]?
-
-    init(bundleIdentifier: String, hide: ExceptionHidePreference, ignore: ExceptionIgnorePreference, windowTitleContains: [String]? = nil) {
-        self.bundleIdentifier = bundleIdentifier
-        self.hide = hide
-        self.ignore = ignore
-        self.windowTitleContains = windowTitleContains
-    }
-}
-
 // Stubs for app-only symbol helpers omitted from the test target.
 enum Symbols: String {
     case stub = ""
@@ -230,6 +203,10 @@ class ControlsTab {
 
     static func executeAction(_ action: String) {
         shortcutsActionsTriggered.append(action)
+        if let session = SwitcherSession.current, session.selectedTarget != nil {
+            if action == "previousWindowShortcut" { session.selectedTarget = "previous" }
+            if action == "nextWindowShortcut" { session.selectedTarget = "next" }
+        }
         if action.starts(with: "holdShortcut") {
             SwitcherSession.current = nil
         }
@@ -247,7 +224,14 @@ class ControlsTab {
 }
 
 enum ShortcutActions {
-    static func execute(_ id: String) {
+    static var windowCommandTargets = [String]()
+
+    static func executeWindowCommand(_ action: WindowCommandAction, target: String, isARepeat: Bool) {
+        windowCommandTargets.append(target)
+        ControlsTab.executeAction(action.rawValue)
+    }
+
+    static func execute(_ id: String, pressedAt: DispatchTime? = nil) {
         ControlsTab.executeAction(id)
     }
 }
