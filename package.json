@@ -2,8 +2,8 @@
   "name": "keytab",
   "private": true,
   "type": "module",
-  "version": "1.0.2",
-  "buildNumber": 7,
+  "version": "1.0.3",
+  "buildNumber": 8,
   "license": "GPL-3.0-only",
   "engines": {
     "node": ">=22.12"

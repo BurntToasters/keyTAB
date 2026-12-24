@@ -10,8 +10,8 @@ official `Sparkle-<version>.tar.xz`. To move to another release, take those valu
 `./get_sparkle.sh`. It refuses to install unless the download matches the pinned checksum and GitHub's published
 digest, the tag resolves to the pinned commit, and the release reports the pinned version and build. It updates
 only pristine library sources, keeps KeyTab's Sparkle translations and local edits that upstream did not touch,
-stops on any other conflict, and re-signs changed helpers with the `FYJZP8B2KG` Developer ID. Add a changelog
-entry, run `npm run test:all`, and commit. `./get_sparkle.sh --verify-only` checks `vendor/Sparkle` against the
+removes unmodified resources upstream deleted, stops on any other conflict, and re-signs changed helpers with the
+`FYJZP8B2KG` Developer ID. Add a changelog entry, run `npm run test:all`, and commit. `./get_sparkle.sh --verify-only` checks `vendor/Sparkle` against the
 official release without writing anything; `npm run validate` checks the versions offline.
 
 ## One-time Sparkle setup
@@ -23,7 +23,7 @@ update is installed only if the private key signed it. The only paid prerequisit
 Apple's Developer Program (the Developer ID certificate and notarization), not Sparkle.
 
 1. On the Mac that will sign releases, download the Sparkle release matching `vendor/Sparkle/UPSTREAM` (currently
-   2.9.6) from <https://github.com/sparkle-project/Sparkle/releases> and unpack it. The vendored copy omits
+   2.11.1) from <https://github.com/sparkle-project/Sparkle/releases> and unpack it. The vendored copy omits
    `generate_keys`.
 2. Run `./bin/generate_keys`. It creates the private key in your login keychain (account `ed25519`) and prints
    the public key. Run it again later with `-p` to print the public key.
