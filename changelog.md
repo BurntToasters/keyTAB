@@ -1,5 +1,20 @@
 # KeyTab changelog
 
+## 1.0.3
+
+KeyTab 1.0.3 is based on AltTab 11.11.0.
+
+### Security
+
+* The built-in updater moves from Sparkle 2.9.6 to 2.11.1, which includes fixes for these Sparkle security advisories:
+  * Malformed delta updates could write outside a memory buffer (GHSA-gp69-q8j4-86h7). KeyTab ships full updates, not deltas.
+  * A sandboxed app could use the installer to escape its sandbox (GHSA-rw5q-p75w-q253). KeyTab is not sandboxed.
+
+### Bug Fixes
+
+* Updating no longer depends on what the installed app file is called.
+* The update check window comes to the front when another app is active.
+
 ## 1.0.2
 
 KeyTab 1.0.2 is based on AltTab 11.11.0.

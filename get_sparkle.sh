@@ -9,8 +9,8 @@
 # sign tags or publish attestations, so the pin is the trust anchor.
 #
 # KeyTab owns the Sparkle translations (*.lproj) and Package.swift; they are never replaced. Library sources are
-# updated only where the vendored copy is still pristine upstream code. Local edits that upstream also changed stop
-# the script.
+# updated only where the vendored copy is still pristine upstream code, and a pristine resource (xib, css) that
+# upstream deleted is removed along with its Package.swift entry. Local edits that upstream also changed stop the script.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -154,7 +154,7 @@ vendored_sources() {
 library_files() { (cd "$1" && for dir in $LIB_DIRS Vendor/ed25519-sparkle/src; do ls "$dir" 2>/dev/null | sed "s|^|$dir/|"; done) | grep -E '\.[mhc]$' | sort; }
 
 plan_sources() {
-    : > "$TMP/updates"; : > "$TMP/kept"; : > "$TMP/conflicts"
+    : > "$TMP/updates"; : > "$TMP/removals"; : > "$TMP/kept"; : > "$TMP/conflicts"
     if [ "$OLD_VERSION" != "$VERSION" ]; then
         local added; added="$(diff <(library_files "$OLD_SRC") <(library_files "$TMP/new") || true)"
         [ -z "$added" ] || die "upstream added or removed library files between $OLD_VERSION and $VERSION; review the build file list by hand:
@@ -163,6 +163,7 @@ $added"
     local rel up vendored
     while IFS="$(printf '\t')" read -r rel up; do
         vendored="$DEST/Sources/Sparkle/$rel"
+        if [ -n "$up" ] && [ ! -f "$TMP/new/$up" ] && [ -f "$OLD_SRC/$up" ] && cmp -s "$vendored" "$OLD_SRC/$up"; then echo "$rel" >> "$TMP/removals"; continue; fi
         if [ -z "$up" ] || [ ! -f "$TMP/new/$up" ]; then echo "$rel (not in Sparkle $VERSION)" >> "$TMP/conflicts"; continue; fi
         cmp -s "$vendored" "$TMP/new/$up" && continue
         if [ -f "$OLD_SRC/$up" ] && cmp -s "$vendored" "$OLD_SRC/$up"; then printf '%s\t%s\n' "$rel" "$up" >> "$TMP/updates"; continue; fi
@@ -202,6 +203,16 @@ else:
 PY
 }
 
+remove_package_resource() { python3 -I - "$DEST/Package.swift" "$1" <<'PY'
+import sys
+path, name = sys.argv[1:]
+lines = open(path).read().splitlines(keepends=True)
+kept = [line for line in lines if line.strip() != f'.process("{name}"),']
+if len(lines) - len(kept) != 1: sys.exit(f"Package.swift: expected one {name} resource, found {len(lines) - len(kept)}")
+open(path, "w").writelines(kept)
+PY
+}
+
 verify_vendored() {
     local problems=0 count
     if same_unsigned "$TMP/stage/Helpers" "$DEST/Helpers"; then step "vendored helpers match the official release (ignoring signatures)"
@@ -212,6 +223,7 @@ verify_vendored() {
     [ "$(package_versions)" = "$VERSION $BUILD" ] || { echo "✗ $DEST/Package.swift defines $(package_versions), pin is $VERSION $BUILD"; problems=1; }
     count="$(wc -l < "$TMP/updates" | tr -d ' ')"
     [ "$count" = 0 ] || { echo "✗ $count vendored source files are not Sparkle $VERSION:"; cut -f1 "$TMP/updates" | sed 's/^/    /'; problems=1; }
+    [ ! -s "$TMP/removals" ] || { echo "✗ vendored resources removed in Sparkle $VERSION:"; sed 's/^/    /' "$TMP/removals"; problems=1; }
     [ ! -s "$TMP/conflicts" ] || { echo "✗ vendored sources conflict with Sparkle $VERSION:"; sed 's/^/    /' "$TMP/conflicts"; problems=1; }
     [ "$problems" = 0 ] || die "vendor/Sparkle does not match sparkle_pin.yml; run ./get_sparkle.sh"
     echo "✓ vendor/Sparkle matches the official Sparkle $VERSION release"
@@ -260,6 +272,7 @@ install() {
     same_unsigned "$TMP/stage/Helpers" "$DEST/Helpers" || { helpers_changed=1; sign_staged_helpers; }
     local rel up
     while IFS="$(printf '\t')" read -r rel up; do cp "$TMP/new/$up" "$DEST/Sources/Sparkle/$rel"; echo "    updated $rel"; done < "$TMP/updates"
+    while IFS= read -r rel; do remove_package_resource "$rel"; rm "$DEST/Sources/Sparkle/$rel"; echo "    removed $rel"; done < "$TMP/removals"
     if [ "$helpers_changed" = 1 ]; then
         rm -rf "$DEST/Helpers"; mv "$TMP/stage/Helpers" "$DEST/Helpers"; step "installed helpers"
     else
