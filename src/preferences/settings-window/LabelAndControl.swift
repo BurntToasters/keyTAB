@@ -1,11 +1,6 @@
 import Cocoa
 import ShortcutRecorder
 
-enum LabelPosition {
-    case leftWithSeparator
-    case right
-}
-
 typealias EventClosure = (NSEvent, NSView) -> Void
 
 class MouseHoverView: NSView {
@@ -31,22 +26,18 @@ class MouseHoverView: NSView {
 }
 
 class ClickHoverImageView: MouseHoverView {
-    var infoCircle: NSView!
     var onClick: EventClosure?
     var searchableStrings = [String]()
 
     init(infoCircle: NSView) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        self.infoCircle = infoCircle
         addSubview(infoCircle)
         let clickGesture = NSClickGestureRecognizer(target: self, action: #selector(handleClick(_:)))
         addGestureRecognizer(clickGesture)
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("Class only supports programmatic initialization")
-    }
+    required init?(coder: NSCoder) { nil }
 
     @objc private func handleClick(_ sender: NSClickGestureRecognizer) {
         if let event = sender.view?.window?.currentEvent {
@@ -67,8 +58,9 @@ class LabelAndControl: NSObject {
                                       extraAction: ActionClosure? = nil,
                                       buttonSpacing: CGFloat = 15) -> NSStackView {
         SettingsSearchIndex.registerStrings(macroPreferences.map { $0.localizedString })
+        let selected = Preferences.store.choiceIndex(rawName, macroPreferences)
         let buttonViews = macroPreferences.enumerated().map { (index, preference) -> ImageTextButtonView in
-            let state: NSControl.StateValue = CachedUserDefaults.intFromMacroPref(rawName, macroPreferences) == index ? .on : .off
+            let state: NSControl.StateValue = selected == index ? .on : .off
             let buttonView = ImageTextButtonView(title: preference.localizedString, rawName: rawName, image: preference.image, state: state)
             buttonView.onClick = { [weak buttonView] control in
                 guard let buttonView else { return }
@@ -98,33 +90,14 @@ class LabelAndControl: NSObject {
         return view
     }
 
-    static func makeLabelWithRecorder(_ labelText: String, _ rawName: String, _ shortcut: Shortcut?, _ clearable: Bool = true, labelPosition: LabelPosition = .leftWithSeparator) -> [NSView] {
-        let input = CustomRecorderControl(shortcut, clearable, rawName)
-        let views = makeLabelWithProvidedControl(labelText, rawName, input, labelPosition: labelPosition, extraAction: { _ in ControlsTab.shortcutChangedCallback(input) })
-        ControlsTab.shortcutChangedCallback(input)
-        ControlsTab.shortcutControls[rawName] = (input, labelText)
-        return views
-    }
-
-    static func makeLabelWithCheckbox(_ labelText: String, _ rawName: String, extraAction: ActionClosure? = nil, labelPosition: LabelPosition = .leftWithSeparator) -> [NSView] {
-        let checkbox = NSButton(checkboxWithTitle: labelPosition == .right ? labelText : " ", target: nil, action: nil)
-        checkbox.translatesAutoresizingMaskIntoConstraints = false
-        checkbox.state = CachedUserDefaults.bool(rawName) ? .on : .off
-        let views = makeLabelWithProvidedControl(labelText, rawName, checkbox, labelPosition: labelPosition, extraAction: extraAction)
-        return views
-    }
-
     static func makeSwitch(_ rawName: String, extraAction: ActionClosure? = nil) -> Switch {
-        let button = Switch(CachedUserDefaults.bool(rawName))
-        _ = setupControl(button, rawName, extraAction: extraAction)
-        return button
+        let button = Switch(Preferences.store.bool(rawName))
+        return setupControl(button, rawName, extraAction: extraAction)
     }
 
-    /// The small accent-tinted symbol button used by the per-shortcut override affordances: the
-    /// "this value has overrides" branch icon and the "sync with global value" unlink icon. Starts
-    /// hidden, since both only show up on rows that actually have an override.
-    static func makeOverrideSymbolButton(_ image: NSImage, target: AnyObject? = nil, action: Selector? = nil) -> NSButton {
-        let button = NSButton(image: image, target: target, action: action)
+    static func makeOverrideSymbolButton(target: AnyObject? = nil, action: Selector? = nil) -> NSButton {
+        let button = NSButton(title: "", target: target, action: action)
+        button.imagePosition = .imageOnly
         button.bezelStyle = .regularSquare
         button.isBordered = false
         button.contentTintColor = .controlAccentColor
@@ -149,7 +122,7 @@ class LabelAndControl: NSObject {
             !$0.isEmpty
         }))
         SettingsSearchIndex.registerStrings(view.searchableStrings)
-        SettingsSearchIndex.registerTarget(SettingsWindow.highlightTarget(view))
+        SettingsSearchIndex.registerTarget(for: view, SettingsWindow.highlightTarget(view))
         view.onClick = onClick
         view.onMouseEntered = onMouseEntered
         view.onMouseExited = onMouseExited
@@ -167,75 +140,54 @@ class LabelAndControl: NSObject {
         popUp.addItems(withTitles: macroPreferences.map {
             $0.localizedString
         })
-        popUp.selectItem(at: CachedUserDefaults.intFromMacroPref(rawName, macroPreferences))
+        popUp.selectItem(at: Preferences.store.choiceIndex(rawName, macroPreferences))
         return popUp
     }
 
     static func makeDropdown(_ rawName: String, _ macroPreferences: [MacroPreference], extraAction: ActionClosure? = nil) -> NSPopUpButton {
         let dropdown = dropdown_(rawName, macroPreferences)
         SettingsSearchIndex.registerStrings(macroPreferences.map { $0.localizedString })
-        SettingsSearchIndex.registerTarget(SettingsWindow.highlightTarget(dropdown))
-        return setupControl(dropdown, rawName, extraAction: extraAction) as! NSPopUpButton
+        SettingsSearchIndex.registerTarget(for: dropdown, SettingsWindow.highlightTarget(dropdown))
+        return setupControl(dropdown, rawName, extraAction: extraAction)
     }
 
     static func makeRadioButtons(_ rawName: String, _ macroPreferences: [MacroPreference], extraAction: ActionClosure? = nil) -> [NSButton] {
-        var i = 0
-        return macroPreferences.map {
-            let button = NSButton(radioButtonWithTitle: $0.localizedString, target: nil, action: nil)
+        let selected = Preferences.store.choiceIndex(rawName, macroPreferences)
+        return macroPreferences.enumerated().map { index, choice in
+            let button = NSButton(radioButtonWithTitle: choice.localizedString, target: nil, action: nil)
             button.translatesAutoresizingMaskIntoConstraints = false
-            button.state = CachedUserDefaults.intFromMacroPref(rawName, macroPreferences) == i ? .on : .off
-            SettingsSearchIndex.registerString($0.localizedString)
-            _ = setupControl(button, rawName, String(i), extraAction: extraAction)
-            i += 1
-            return button
+            button.state = selected == index ? .on : .off
+            SettingsSearchIndex.registerString(choice.localizedString)
+            return setupControl(button, rawName, String(index), extraAction: extraAction)
         }
     }
 
-    static func makeSegmentedControl(_ rawName: String, _ macroPreferences: [MacroPreference], segmentWidth: CGFloat = -1, extraAction: ActionClosure? = nil) -> NSSegmentedControl {
-        let button = NSSegmentedControl(labels: macroPreferences.map {
-            $0.localizedString
-        }, trackingMode: .selectOne, target: nil, action: nil)
+    static func makeSegmentedControl(_ rawName: String, _ choices: [MacroPreference], segmentWidth: CGFloat) -> NSSegmentedControl {
+        let labels = choices.map { $0.localizedString }
+        let button = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
         button.translatesAutoresizingMaskIntoConstraints = false
-        SettingsSearchIndex.registerStrings(macroPreferences.map { $0.localizedString })
-        SettingsSearchIndex.registerTarget(SettingsWindow.highlightTarget(button))
-        for (i, preference) in macroPreferences.enumerated() {
-            if segmentWidth > 0 {
-                button.setWidth(segmentWidth, forSegment: i)
-            }
-            var hasImage = false
-            if let preference = preference as? SfSymbolMacroPreference {
-                button.setImage(segmentImage(preference.symbol, preference.localizedString, button, segmentWidth), forSegment: i)
-                hasImage = true
-            }
-            let selectedSegment = CachedUserDefaults.intFromMacroPref(rawName, macroPreferences)
-            if selectedSegment >= 0 && selectedSegment < macroPreferences.count {
-                button.selectedSegment = selectedSegment
-            }
-            // When the segment is too narrow to fit its label, AppKit truncates with `…` and gives
-            // no other affordance to read the full text. Set a tooltip so hovering reveals it.
-            // Skip the tooltip when the label fits cleanly — hovering visible text and seeing it
-            // again as a tooltip is annoying noise. The width math is approximate (AppKit doesn't
-            // expose the exact text-drawing rect inside a segment): we subtract the typical
-            // left+right segment padding plus the symbol image and its gap.
-            if segmentWidth > 0 {
-                let label = preference.localizedString
-                let textWidth = segmentLabelWidth(label, button)
-                let imageWidth: CGFloat = hasImage ? 16 + 4 : 0
-                let availableTextWidth = segmentWidth - 12 - imageWidth
-                if textWidth > availableTextWidth {
-                    button.setToolTip(label, forSegment: i)
-                }
-            }
-            _ = setupControl(button, rawName, String(i), extraAction: extraAction)
+        SettingsSearchIndex.registerStrings(labels)
+        SettingsSearchIndex.registerTarget(for: button, SettingsWindow.highlightTarget(button))
+        for (index, choice) in choices.enumerated() {
+            let label = labels[index]
+            let symbol = (choice as? SfSymbolMacroPreference)?.symbol
+            if let symbol { button.setImage(segmentImage(symbol, label, button, segmentWidth), forSegment: index) }
+            button.setWidth(segmentWidth, forSegment: index)
+            // AppKit hides the text rect. Allow 12 pt for padding plus 20 pt for the symbol and gap.
+            let available = segmentWidth - 12 - (symbol == nil ? 0 : 20)
+            if segmentLabelWidth(label, button) > available { button.setToolTip(label, forSegment: index) }
         }
-        if segmentWidth > 0 {
-            button.widthAnchor.constraint(equalToConstant: segmentWidth * CGFloat(macroPreferences.count)).isActive = true
+        button.widthAnchor.constraint(equalToConstant: segmentWidth * CGFloat(choices.count)).isActive = true
+        button.selectedSegment = Preferences.store.choiceIndex(rawName, choices)
+        button.identifier = NSUserInterfaceItemIdentifier(rawName)
+        button.onAction = { [weak button] _ in
+            guard let button else { return }
+            controlWasChanged(button, nil)
         }
         return button
     }
 
-    /// AppKit draws a segment's image on the leading side of its label, so `spacing.after` goes on the
-    /// image's left in right-to-left layouts. The 0.5pt keeps clear of AppKit's truncation threshold.
+    // AppKit draws the image on the leading side. The half point keeps clear of AppKit's truncation threshold.
     private static func segmentImage(_ symbol: Symbols, _ label: String, _ control: NSSegmentedControl, _ segmentWidth: CGFloat) -> NSImage {
         let icon = NSImage.fromSymbol(symbol, pointSize: SegmentSymbol.pointSize, margin: SegmentSymbol.margin)
         let glyphWidth = icon.size.width - 2 * SegmentSymbol.margin
@@ -254,48 +206,30 @@ class LabelAndControl: NSObject {
         return (label as NSString).size(withAttributes: [.font: control.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
     }
 
-    static func makeLabelWithSlider(_ labelText: String, _ rawName: String, _ minValue: Double, _ maxValue: Double,
-                                    _ numberOfTickMarks: Int = 0, _ allowsTickMarkValuesOnly: Bool = false,
-                                    _ unitText: String = "", width: CGFloat = 200, extraAction: ActionClosure? = nil) -> [NSView] {
-        let value = CachedUserDefaults.int(rawName)
+    static func makeSlider(_ rawName: String, _ minValue: Double, _ maxValue: Double, ticks: Int,
+                           unit: String, width: CGFloat) -> (NSSlider, NSTextField) {
+        let value = Preferences.store.int(rawName)
         let formatter = MeasurementFormatter()
         formatter.numberFormatter = NumberFormatter()
-        let suffixText = formatter.string(from: Measurement(value: Double(value), unit: Unit(symbol: unitText)))
+        let suffixText = formatter.string(from: Measurement(value: Double(value), unit: Unit(symbol: unit)))
         let slider = NSSlider()
         slider.minValue = minValue
         slider.maxValue = maxValue
         slider.stringValue = String(value)
         slider.isContinuous = true
-        if numberOfTickMarks > 0 {
-            slider.numberOfTickMarks = numberOfTickMarks
-        }
-        slider.allowsTickMarkValuesOnly = allowsTickMarkValuesOnly
+        slider.numberOfTickMarks = ticks
+        slider.allowsTickMarkValuesOnly = true
         slider.translatesAutoresizingMaskIntoConstraints = false
         slider.addOrUpdateConstraint(slider.widthAnchor, width)
-        return makeLabelWithProvidedControl(labelText, rawName, slider, suffixText, extraAction: extraAction)
+        let suffix = makeSuffix(rawName, suffixText)
+        setupControl(slider, rawName) { [weak suffix] control in
+            suffix?.stringValue = formatter.string(from: Measurement(value: control.doubleValue, unit: Unit(symbol: unit)))
+        }
+        return (slider, suffix)
     }
 
-    static func makeLabelWithProvidedControl(_ labelText: String, _ rawName: String, _ control: NSControl,
-                                             _ suffixText: String? = nil, labelPosition: LabelPosition = .leftWithSeparator,
-                                             extraAction: ActionClosure? = nil) -> [NSView] {
-        _ = setupControl(control, rawName, extraAction: extraAction)
-        if labelPosition == .right && control is NSButton {
-            return [control]
-        }
-        let label = makeLabel(labelText)
-        if labelPosition == .right {
-            if let suffixText {
-                return [control, label, makeSuffix(rawName, suffixText)]
-            }
-            return [control, label]
-        }
-        if let suffixText {
-            return [label, control, makeSuffix(rawName, suffixText)]
-        }
-        return [label, control]
-    }
-
-    static func setupControl(_ control: NSControl, _ rawName: String, _ controlId: String? = nil, extraAction: ActionClosure? = nil) -> NSControl {
+    @discardableResult
+    static func setupControl<Control: NSControl>(_ control: Control, _ rawName: String, _ controlId: String? = nil, extraAction: ActionClosure? = nil) -> Control {
         control.identifier = NSUserInterfaceItemIdentifier(rawName)
         control.onAction = {
             controlWasChanged($0, controlId)
@@ -305,8 +239,8 @@ class LabelAndControl: NSObject {
     }
 
     static func controlWasChanged(_ senderControl: NSControl, _ controlId: String?) {
+        guard let key = senderControl.identifier?.rawValue else { return }
         if let recorderControl = senderControl as? RecorderControl {
-            let key = senderControl.identifier!.rawValue
             let oldValue = Preferences.shortcut(key)
             let newValue = recorderControl.objectValue
             if oldValue == nil && newValue == nil { return }
@@ -314,15 +248,9 @@ class LabelAndControl: NSObject {
             Preferences.setShortcut(key, newValue, stringRepresentation: recorderControl.stringValue)
             return
         }
-        if let newValue = LabelAndControl.getControlValue(senderControl, controlId) {
-            if let oldValue = UserDefaults.standard.string(forKey: senderControl.identifier!.rawValue), newValue == oldValue {
-                return
-            }
-            if senderControl is NSSlider {
-                updateSuffixWithValue(senderControl as! NSSlider, newValue)
-            }
-            Preferences.set(senderControl.identifier!.rawValue, newValue)
-        }
+        guard let value = controlValue(senderControl, controlId),
+              value != UserDefaults.standard.string(forKey: key) else { return }
+        Preferences.set(key, value)
     }
 
     static func makeLabel(_ labelText: String, shouldFit: Bool = true) -> NSTextField {
@@ -334,55 +262,35 @@ class LabelAndControl: NSObject {
             label.fit()
         }
         SettingsSearchIndex.registerString(labelText)
-        SettingsSearchIndex.registerTarget(SettingsSearchHighlight.highlightTarget(label))
+        SettingsSearchIndex.registerTarget(for: label, SettingsSearchHighlight.highlightTarget(label))
         return label
     }
 
     private static func makeSuffix(_ controlName: String, _ text: String) -> NSTextField {
         let suffix = NSTextField(labelWithString: text)
         suffix.textColor = .gray
-        suffix.identifier = NSUserInterfaceItemIdentifier(controlName + ControlIdentifierDiscriminator.SUFFIX.rawValue)
-        SettingsSearchIndex.registerString(text)
-        SettingsSearchIndex.registerTarget(SettingsSearchHighlight.highlightTarget(suffix))
+        suffix.identifier = NSUserInterfaceItemIdentifier(controlName + "_suffix")
+        SettingsSearchIndex.registerTarget(for: suffix, SettingsSearchHighlight.highlightTarget(suffix))
         return suffix
     }
 
-    static func getControlValue(_ control: NSControl, _ controlId: String?) -> String? {
-        if control is NSPopUpButton {
-            return String((control as! NSPopUpButton).indexOfSelectedItem)
-        } else if control is NSSlider {
-            return String(format: "%.0f", control.doubleValue) // we are only interested in decimals of the provided double
-        } else if control is NSButton {
-            if let controlId {
-                return ((control as! NSButton).state == NSButton.StateValue.on) ? controlId : nil
-            } else {
-                return String((control as! NSButton).state == NSButton.StateValue.on)
-            }
-        } else if control is NSSegmentedControl {
-            return String((control as! NSSegmentedControl).selectedSegment)
-        } else {
+    private static func controlValue(_ control: NSControl, _ controlId: String?) -> String? {
+        switch control {
+        case let popup as NSPopUpButton:
+            return popup.indexOfSelectedItem >= 0 ? String(popup.indexOfSelectedItem) : nil
+        case let slider as NSSlider:
+            return Int(exactly: slider.doubleValue.rounded(.toNearestOrEven)).map { String($0) }
+        case let button as NSButton:
+            if let controlId { return button.state == .on ? controlId : nil }
+            return String(button.state == .on)
+        case let segments as NSSegmentedControl:
+            return segments.selectedSegment >= 0 ? String(segments.selectedSegment) : nil
+        default:
             return control.stringValue
         }
     }
-
-    private static func updateSuffixWithValue(_ control: NSControl, _ value: String) {
-        let suffixIdentifierPredicate = { (view: NSView) -> Bool in
-            view.identifier?.rawValue == control.identifier!.rawValue + ControlIdentifierDiscriminator.SUFFIX.rawValue
-        }
-        if let suffixView: NSTextField = control.superview?.subviews.first(where: suffixIdentifierPredicate) as? NSTextField {
-            let regex = try! NSRegularExpression(pattern: "^[0-9]+") // first decimal
-            let range = NSMakeRange(0, suffixView.stringValue.count)
-            suffixView.stringValue = regex.stringByReplacingMatches(in: suffixView.stringValue, range: range, withTemplate: value)
-        }
-    }
 }
 
-enum ControlIdentifierDiscriminator: String {
-    case SUFFIX = "_suffix"
-}
-
-/// An SF Symbol beside a segment's label. Segments built by `LabelAndControl.makeSegmentedControl`
-/// use these metrics so symbol and label spacing stays consistent across segments.
 enum SegmentSymbol {
     static let pointSize: CGFloat = 13
     /// Room for anti-aliasing around the glyph; see `NSImage.fromSymbol`.

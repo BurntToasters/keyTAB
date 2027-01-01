@@ -40,4 +40,7 @@ Release builds don't record: every recorder entry point returns before it reads 
 ## Session tap
 
 - installed/enabled are lifecycle facts; decoded and invalid counts are per event
-- an event that failed to decode is counted, never guessed at
+- KeyTab reads the click target independently of the record length. Debug builds include
+  the byte length from field 50 when available, even for an invalid target. CF-08 and CF-09
+  flag unverified lengths in QA and check the clicked window and its owner independently
+  of whether AX later reports the right window.

@@ -13,11 +13,11 @@ final class WindowEventReducerFocusTests: XCTestCase {
 
     private func window(_ wid: CGWindowID, _ pid: pid_t, _ title: String, order: Int,
                         isMinimized: Bool = false) -> TrackedWindow {
-        TrackedWindow(id: "wid-\(wid)", wid: wid, pid: pid, title: title,
+        TrackedWindow(key: .init(wid: wid, pid: pid), title: title,
             size: CGSize(width: 800, height: 600), position: CGPoint(x: 10, y: 10),
-            spaceIds: [4], spaceIndexes: [1], isOnAllSpaces: false, spaceIsBorrowed: false,
-            isFullscreen: false, isFullscreenMirrored: false, isMinimized: isMinimized, isMainWindow: false,
-            isWindowlessApp: false, cgsPhantomLatch: false, lastFocusOrder: order,
+            placement: SpacePlacement([4], indexById: Dictionary(uniqueKeysWithValues: zip([4], [1]))),
+            fullscreen: .init(observed: false), isMinimized: isMinimized, isMainWindow: false,
+            cgsPhantomLatch: false, lastFocusOrder: order,
             creationOrder: Int(wid), hasThumbnail: true)
     }
 
@@ -25,13 +25,11 @@ final class WindowEventReducerFocusTests: XCTestCase {
     /// starts from (the reporter had just alt-tabbed to Finder to drag the audio files).
     private func state(_ windows: [TrackedWindow], frontmost: pid_t) -> TrackedWindowState {
         var s = TrackedWindowState()
-        s.windows = windows
-        s.apps[Self.reaperPid] = TrackedApp(state: ApplicationState(pid: Self.reaperPid,
-            bundleIdentifier: "com.cockos.reaper", localizedName: "REAPER", isHidden: false),
-            isActive: frontmost == Self.reaperPid)
-        s.apps[Self.finderPid] = TrackedApp(state: ApplicationState(pid: Self.finderPid,
-            bundleIdentifier: "com.apple.finder", localizedName: "Finder", isHidden: false),
-            isActive: frontmost == Self.finderPid)
+        s.windows = TrackedWindows(windows)
+        s.apps[Self.reaperPid] = ApplicationState(pid: Self.reaperPid,
+            bundleIdentifier: "com.cockos.reaper", localizedName: "REAPER", isHidden: false)
+        s.apps[Self.finderPid] = ApplicationState(pid: Self.finderPid,
+            bundleIdentifier: "com.apple.finder", localizedName: "Finder", isHidden: false)
         s.frontmostPid = frontmost
         s.visibleSpaces = [4]
         s.currentSpaceId = 4
@@ -45,14 +43,13 @@ final class WindowEventReducerFocusTests: XCTestCase {
 
     func testActivatingWindowlessAppUpdatesItsRecentPosition() {
         var front = window(Self.finderWid, Self.finderPid, "Finder", order: 0)
-        front.focusedAt = 10
-        let placeholder = TrackedWindow(id: "pid-\(Self.reaperPid)", wid: nil,
-            pid: Self.reaperPid, isWindowlessApp: true, lastFocusOrder: 1)
+        front.focusedAt = FocusTime(10)
+        let placeholder = TrackedWindow(key: .init(windowlessApp: Self.reaperPid), lastFocusOrder: 1)
         var s = state([front, placeholder], frontmost: Self.finderPid)
         s.now = 20
         let effects = WindowEventReducer.reduce(&s, .appActivated(pid: Self.reaperPid, now: s.now))
         XCTAssertEqual(s.windows.first { $0.isWindowlessApp }?.lastFocusOrder, 0)
-        XCTAssertEqual(s.windows.first { $0.isWindowlessApp }?.focusedAt, 20)
+        XCTAssertEqual(s.windows.first { $0.isWindowlessApp }?.focusedAt, FocusTime(20))
         XCTAssertEqual(order(s, Self.finderWid), 1)
         XCTAssertTrue(effects.contains { if case .refreshUi = $0 { return true }; return false })
         s.now = 30
@@ -62,20 +59,19 @@ final class WindowEventReducerFocusTests: XCTestCase {
     }
 
     private func placeholder(order: Int) -> TrackedWindow {
-        TrackedWindow(id: "pid-\(Self.reaperPid)", wid: nil, pid: Self.reaperPid,
-            isWindowlessApp: true, lastFocusOrder: order)
+        TrackedWindow(key: .init(windowlessApp: Self.reaperPid), lastFocusOrder: order)
     }
 
     func testLastWindowTransfersItsFocusHistoryToTheAppEntry() {
         var closed = window(Self.reaperMainWid, Self.reaperPid, "Closed", order: 0)
-        closed.focusedAt = 20
+        closed.focusedAt = FocusTime(20)
         var other = window(Self.finderWid, Self.finderPid, "Other", order: 0)
-        other.focusedAt = 10
+        other.focusedAt = FocusTime(10)
         let entry = placeholder(order: 1)
         var s = state([other, entry], frontmost: Self.reaperPid)
         s.inheritWindowlessFocus(entry.id, replacing: [closed])
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 0)
-        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, 20)
+        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, FocusTime(20))
         XCTAssertEqual(order(s, Self.finderWid), 1)
         _ = s.noteFocus(Self.finderWid, at: 30)
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 1)
@@ -83,14 +79,14 @@ final class WindowEventReducerFocusTests: XCTestCase {
 
     func testDelayedCloseCannotPromoteTheAppAheadOfANewerFocus() {
         var closed = window(Self.reaperMainWid, Self.reaperPid, "Closed", order: 1)
-        closed.focusedAt = 10
+        closed.focusedAt = FocusTime(10)
         var other = window(Self.finderWid, Self.finderPid, "Other", order: 0)
-        other.focusedAt = 20
+        other.focusedAt = FocusTime(20)
         let entry = placeholder(order: 1)
         var s = state([other, entry], frontmost: Self.finderPid)
         s.now = 30
         s.inheritWindowlessFocus(entry.id, replacing: [closed])
-        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, 10)
+        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, FocusTime(10))
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 1)
         XCTAssertEqual(order(s, Self.finderWid), 0)
     }
@@ -98,11 +94,11 @@ final class WindowEventReducerFocusTests: XCTestCase {
     func testWindowlessEntryRecoversItsConfirmedFocusAfterAnUnfocusedPreviewCloses() {
         let preview = window(Self.reaperDialogWid, Self.reaperPid, "Preview", order: 1)
         var other = window(Self.finderWid, Self.finderPid, "Finder", order: 0)
-        other.focusedAt = 10
+        other.focusedAt = FocusTime(10)
         let entry = placeholder(order: 1)
         var s = state([other, entry], frontmost: Self.reaperPid)
-        s.inheritWindowlessFocus(entry.id, replacing: [preview], previousWindowlessFocus: 20)
-        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, 20)
+        s.inheritWindowlessFocus(entry.id, replacing: [preview], previousWindowlessFocus: FocusTime(20))
+        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, FocusTime(20))
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 0)
         XCTAssertEqual(order(s, Self.finderWid), 1)
     }
@@ -110,14 +106,14 @@ final class WindowEventReducerFocusTests: XCTestCase {
     func testDelayedPreviewCloseKeepsTheWindowlessEntryBetweenNewerAndOlderFocus() {
         let preview = window(Self.reaperDialogWid, Self.reaperPid, "Preview", order: 2)
         var newer = window(Self.finderWid, Self.finderPid, "Finder", order: 0)
-        newer.focusedAt = 30
+        newer.focusedAt = FocusTime(30)
         var older = window(901, 99, "Older", order: 1)
-        older.focusedAt = 10
+        older.focusedAt = FocusTime(10)
         let entry = placeholder(order: 2)
         var s = state([newer, older, entry], frontmost: Self.finderPid)
         s.now = 40
-        s.inheritWindowlessFocus(entry.id, replacing: [preview], previousWindowlessFocus: 20)
-        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, 20)
+        s.inheritWindowlessFocus(entry.id, replacing: [preview], previousWindowlessFocus: FocusTime(20))
+        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, FocusTime(20))
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 1)
         XCTAssertEqual(order(s, Self.finderWid), 0)
         XCTAssertEqual(order(s, 901), 2)
@@ -125,13 +121,13 @@ final class WindowEventReducerFocusTests: XCTestCase {
 
     func testFocusedPreviewSuppliesNewerTimeThanThePreviousWindowlessEntry() {
         var preview = window(Self.reaperDialogWid, Self.reaperPid, "Preview", order: 0)
-        preview.focusedAt = 30
+        preview.focusedAt = FocusTime(30)
         var other = window(Self.finderWid, Self.finderPid, "Finder", order: 0)
-        other.focusedAt = 20
+        other.focusedAt = FocusTime(20)
         let entry = placeholder(order: 1)
         var s = state([other, entry], frontmost: Self.reaperPid)
-        s.inheritWindowlessFocus(entry.id, replacing: [preview], previousWindowlessFocus: 10)
-        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, 30)
+        s.inheritWindowlessFocus(entry.id, replacing: [preview], previousWindowlessFocus: FocusTime(10))
+        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, FocusTime(30))
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 0)
     }
 
@@ -143,7 +139,7 @@ final class WindowEventReducerFocusTests: XCTestCase {
         let entry = placeholder(order: 2)
         var s = state([first, last, entry], frontmost: Self.finderPid)
         s.inheritWindowlessFocus(entry.id, replacing: [earlier, closed])
-        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, 0)
+        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, .unobserved)
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 1)
         XCTAssertEqual(order(s, Self.finderWid), 0)
         XCTAssertEqual(order(s, 901), 2)
@@ -151,15 +147,15 @@ final class WindowEventReducerFocusTests: XCTestCase {
 
     func testClosingSeveralWindowsKeepsTheAppsMostRecentPosition() {
         var recent = window(Self.reaperMainWid, Self.reaperPid, "Recent", order: 0)
-        recent.focusedAt = 20
+        recent.focusedAt = FocusTime(20)
         var older = window(Self.reaperDialogWid, Self.reaperPid, "Older", order: 2)
-        older.focusedAt = 5
+        older.focusedAt = FocusTime(5)
         var other = window(Self.finderWid, Self.finderPid, "Other", order: 0)
-        other.focusedAt = 10
+        other.focusedAt = FocusTime(10)
         let entry = placeholder(order: 1)
         var s = state([other, entry], frontmost: Self.reaperPid)
         s.inheritWindowlessFocus(entry.id, replacing: [older, recent])
-        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, 20)
+        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, FocusTime(20))
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 0)
     }
 
@@ -170,8 +166,7 @@ final class WindowEventReducerFocusTests: XCTestCase {
         for pids in [[Self.reaperPid, 99], [99, Self.reaperPid]] {
             var s = state([survivor], frontmost: Self.finderPid)
             for pid in pids {
-                let entry = TrackedWindow(id: "pid-\(pid)", wid: nil, pid: pid,
-                    isWindowlessApp: true, lastFocusOrder: s.windows.count)
+                let entry = TrackedWindow(key: .init(windowlessApp: pid), lastFocusOrder: s.windows.count)
                 s.windows.append(entry)
                 s.inheritWindowlessFocus(entry.id, replacing: [first, second])
             }
@@ -183,21 +178,21 @@ final class WindowEventReducerFocusTests: XCTestCase {
 
     func testPhantomWindowTransfersItsFocusHistoryToTheAppEntry() {
         var phantom = window(Self.reaperMainWid, Self.reaperPid, "Phantom", order: 0)
-        phantom.focusedAt = 20
+        phantom.focusedAt = FocusTime(20)
         phantom.cgsPhantomLatch = true
         var other = window(Self.finderWid, Self.finderPid, "Other", order: 1)
-        other.focusedAt = 10
+        other.focusedAt = FocusTime(10)
         let entry = placeholder(order: 2)
         var s = state([phantom, other, entry], frontmost: Self.reaperPid)
         s.inheritWindowlessFocus(entry.id)
-        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, 20)
+        XCTAssertEqual(s.windows.first { $0.id == entry.id }?.focusedAt, FocusTime(20))
         XCTAssertEqual(s.windows.first { $0.id == entry.id }?.lastFocusOrder, 0)
         XCTAssertEqual(Set(s.windows.map { $0.lastFocusOrder }), [0, 1, 2])
     }
 
     func testNewWindowlessAppCannotInheritAnotherAppsFocus() {
         var other = window(Self.finderWid, Self.finderPid, "Other", order: 0)
-        other.focusedAt = 20
+        other.focusedAt = FocusTime(20)
         let entry = placeholder(order: 1)
         var s = state([other, entry], frontmost: Self.finderPid)
         s.inheritWindowlessFocus(entry.id, replacing: [other])
@@ -462,6 +457,25 @@ final class WindowEventReducerFocusTests: XCTestCase {
                        "windows being born in the frontmost app moved the front off the window the user was on")
     }
 
+    func testDiscoveryDuringASpaceSwitchKeepsTheWindowTheAppFocused() {
+        let first = Self.reaperMainWid
+        let second = Self.reaperDialogWid
+        let harness = TestReducerRunner(initial: state([], frontmost: Self.reaperPid))
+        harness.run([
+            .input(.windowCreated(wid: first, now: 10.194, inSpaceTransition: true)),
+            .input(.windowCreated(wid: second, now: 10.208, inSpaceTransition: true)),
+            .input(.spaceMembershipChanged(wid: second, spaceId: 4, added: true, now: 10.267, inSpaceTransition: true)),
+            .input(.spaceMembershipChanged(wid: first, spaceId: 4, added: true, now: 10.267, inSpaceTransition: true)),
+            .track(window(first, Self.reaperPid, "First", order: 0)),
+            .input(.attentionCommitted(wid: first, observed: first, at: 10.269)),
+            .track(window(second, Self.reaperPid, "Second", order: 1)),
+            .input(.discoveryLanded(wid: second, accepted: true, newlyTracked: true, adoptedAsInactiveTab: false,
+                                    queriedSpaceIds: [4], isOrderedIn: true, tabTitles: nil, tabGroupToken: nil)),
+        ])
+        XCTAssertNotNil(harness.state.window(second))
+        XCTAssertEqual(harness.state.mruFrontWid, first)
+    }
+
     // MARK: tabs — the app naming one of its own tabs
 
     /// **A tab switch is an app naming a background tab.** Attention lands on the tile that stands for the
@@ -489,7 +503,7 @@ final class WindowEventReducerFocusTests: XCTestCase {
                        window(Self.reaperDialogWid, Self.reaperPid, "Tab B", order: 1),
                        window(incomingWid, Self.reaperPid, "Tab C", order: 2)], frontmost: Self.reaperPid)
         s.now = 100
-        s.windows[0].spaceIds = []
+        s.windows[0].placement = SpacePlacement([])
         s.windows[0].lastLeftSpaceId = 4
         s.held.insert(Self.reaperMainWid)
         _ = s.formGroup([Self.reaperMainWid, Self.reaperDialogWid], representative: Self.reaperMainWid,
@@ -506,7 +520,7 @@ final class WindowEventReducerFocusTests: XCTestCase {
                        window(Self.reaperDialogWid, Self.reaperPid, "Tab B", order: 1),
                        window(incomingWid, Self.reaperPid, "Tab C", order: 2)], frontmost: Self.reaperPid)
         s.now = 100
-        s.windows[0].spaceIds = []
+        s.windows[0].placement = SpacePlacement([])
         s.windows[0].lastLeftSpaceId = 99
         s.held.insert(Self.reaperMainWid)
         _ = s.formGroup([Self.reaperMainWid, Self.reaperDialogWid], representative: Self.reaperMainWid,
@@ -527,7 +541,7 @@ final class WindowEventReducerFocusTests: XCTestCase {
         var s = state([window(Self.reaperMainWid, Self.reaperPid, "Window 1", order: 0),
                        window(incomingWid, Self.reaperPid, "Window 2", order: 1)], frontmost: Self.reaperPid)
         s.now = 100
-        s.windows[0].spaceIds = []
+        s.windows[0].placement = SpacePlacement([])
         s.windows[0].lastLeftSpaceId = 4
         s.held.insert(Self.reaperMainWid)
         _ = WindowEventReducer.reduce(&s, .attentionCommitted(wid: incomingWid, observed: incomingWid, at: 100))
@@ -562,7 +576,7 @@ final class WindowEventReducerFocusTests: XCTestCase {
         var s = state([window(Self.reaperMainWid, Self.reaperPid, "Tab A", order: 0),
                        window(incomingWid, Self.reaperPid, "Tab B", order: 1)], frontmost: Self.reaperPid)
         s.now = 100
-        s.windows[0].spaceIds = []
+        s.windows[0].placement = SpacePlacement([])
         s.windows[0].lastLeftSpaceId = 4
         s.held.insert(Self.reaperMainWid)
         s.carried.pendingGroupInheritance[901] = [Self.reaperMainWid, incomingWid]
@@ -578,7 +592,7 @@ final class WindowEventReducerFocusTests: XCTestCase {
         var s = state([window(Self.reaperMainWid, Self.reaperPid, "Window 1", order: 0),
                        window(incomingWid, Self.reaperPid, "Window 2", order: 1)], frontmost: Self.reaperPid)
         s.now = 100
-        s.windows[0].spaceIds = []
+        s.windows[0].placement = SpacePlacement([])
         s.windows[0].lastLeftSpaceId = 4
         s.held.insert(Self.reaperMainWid)
         s.carried.pendingGroupInheritance[901] = [Self.reaperMainWid]

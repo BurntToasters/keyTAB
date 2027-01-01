@@ -663,10 +663,9 @@ struct TestInteractionModel {
         let title = composedWindowTitles ? tabTitle + Self.windowTitleSuffix : tabTitle
         let known = w.frame(of: wid)
         let frame = (size: size ?? known.size, position: position ?? known.position)
-        return TrackedWindow(id: "wid-\(wid)", wid: wid, pid: w.pid, title: title,
-            size: frame.size, position: frame.position, spaceIds: spaceIds, spaceIndexes: [], isOnAllSpaces: false,
-            spaceIsBorrowed: false, isFullscreen: isFullscreen ?? w.isFullscreen, isFullscreenMirrored: false,
-            isMinimized: w.isMinimized, isMainWindow: false, isWindowlessApp: false, cgsPhantomLatch: false,
+        return TrackedWindow(key: .init(wid: wid, pid: w.pid), title: title,
+            size: frame.size, position: frame.position, placement: SpacePlacement(spaceIds), fullscreen: .init(observed: isFullscreen ?? w.isFullscreen),
+            isMinimized: w.isMinimized, isMainWindow: false, cgsPhantomLatch: false,
             // A brand-new window has NO pixels yet — its capture lands later, as its own read.
             lastFocusOrder: 0, creationOrder: Int(wid), hasThumbnail: false)
     }

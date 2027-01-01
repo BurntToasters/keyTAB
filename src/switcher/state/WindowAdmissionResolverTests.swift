@@ -277,74 +277,78 @@ final class WindowAdmissionResolverTests: XCTestCase {
 /// Pins the two rules that keep a remembered refusal from becoming a bug (`ApplicationVerdictCache`): it
 /// must not answer for an attention lookup, and it must not outlive the process it described.
 final class ApplicationVerdictCacheTests: XCTestCase {
+    private struct RefusedApplication { let bundleId: String? }
+
+    private func refusalStillAnswers(_ prior: RefusedApplication?, bundleId: String?, evidence: ApplicationAdmissionEvidence) -> Bool {
+        var inspections = ApplicationInspections<Int>()
+        if let prior {
+            let request = inspections.begin(1, pid: 5, bundleId: prior.bundleId)
+            _ = inspections.finish(request, .backgroundService, evidence: .discovery)
+        }
+        return inspections.recorded(1, pid: 5, bundleId: bundleId)?.accepts(evidence) == false
+    }
+
     private let recorded = RefusedApplication(bundleId: "com.apple.appkit.xpc.ThemeWidgetControlViewService")
 
     func testNoRecordAlwaysAsksAgain() {
-        XCTAssertFalse(ApplicationVerdictCache.refusalStillAnswers(nil, bundleId: "com.acme.app",
+        XCTAssertFalse(refusalStillAnswers(nil, bundleId: "com.acme.app",
             evidence: .discovery))
     }
 
     func testSameProcessRefusedAgainWithoutAsking() {
-        XCTAssertTrue(ApplicationVerdictCache.refusalStillAnswers(recorded,
+        XCTAssertTrue(refusalStillAnswers(recorded,
             bundleId: "com.apple.appkit.xpc.ThemeWidgetControlViewService", evidence: .discovery))
     }
 
     /// The user went to it, and `ApplicationAdmissionResolver` admits an XPC process on attention. Inheriting
     /// the discovery refusal here would drop the window they just clicked.
     func testAttentionNeverInheritsADiscoveryRefusal() {
-        XCTAssertFalse(ApplicationVerdictCache.refusalStillAnswers(recorded,
+        XCTAssertFalse(refusalStillAnswers(recorded,
             bundleId: "com.apple.appkit.xpc.ThemeWidgetControlViewService", evidence: .attention))
     }
 
     /// macOS reuses pids. A refusal that outlived its process would make a real app permanently invisible.
     func testReusedPidWithADifferentBundleIdIsAskedProperly() {
-        XCTAssertFalse(ApplicationVerdictCache.refusalStillAnswers(recorded, bundleId: "com.acme.app",
+        XCTAssertFalse(refusalStillAnswers(recorded, bundleId: "com.acme.app",
             evidence: .discovery))
     }
 
     /// Both nil is a match: two nil-bundle processes are indistinguishable here, and the per-pid drop on
     /// termination is what bounds that.
     func testNilBundleIdsMatchEachOther() {
-        XCTAssertTrue(ApplicationVerdictCache.refusalStillAnswers(RefusedApplication(bundleId: nil),
+        XCTAssertTrue(refusalStillAnswers(RefusedApplication(bundleId: nil),
             bundleId: nil, evidence: .discovery))
-        XCTAssertFalse(ApplicationVerdictCache.refusalStillAnswers(RefusedApplication(bundleId: nil),
+        XCTAssertFalse(refusalStillAnswers(RefusedApplication(bundleId: nil),
             bundleId: "com.acme.app", evidence: .discovery))
     }
 }
 
 final class ApplicationAdmissionResolverTests: XCTestCase {
     func testOrdinaryApplicationIsAdmittedDuringDiscovery() {
-        XCTAssertTrue(ApplicationAdmissionResolver.accepts(isXpc: false, isZombie: false,
-            isKnownUserFacingException: false, evidence: .discovery))
+        XCTAssertTrue(ApplicationKind.application.accepts(.discovery))
     }
 
     func testUnengagedXpcProcessIsNotAdmittedDuringDiscovery() {
-        XCTAssertFalse(ApplicationAdmissionResolver.accepts(isXpc: true, isZombie: false,
-            isKnownUserFacingException: false, evidence: .discovery))
+        XCTAssertFalse(ApplicationKind.backgroundService.accepts(.discovery))
     }
 
     func testExactAttentionAdmitsItsXpcOwner() {
-        XCTAssertTrue(ApplicationAdmissionResolver.accepts(isXpc: true, isZombie: false,
-            isKnownUserFacingException: false, evidence: .attention))
+        XCTAssertTrue(ApplicationKind.backgroundService.accepts(.attention))
     }
 
     func testKnownUserFacingXpcExceptionStillWorksDuringDiscovery() {
-        XCTAssertTrue(ApplicationAdmissionResolver.accepts(isXpc: true, isZombie: false,
-            isKnownUserFacingException: true, evidence: .discovery))
+        XCTAssertTrue(ApplicationKind.interactiveService.accepts(.discovery))
     }
 
     func testZombieIsRejectedEvenWhenAttentionNamesIt() {
-        XCTAssertFalse(ApplicationAdmissionResolver.accepts(isXpc: false, isZombie: true,
-            isKnownUserFacingException: false, evidence: .attention))
+        XCTAssertFalse(ApplicationKind.exited.accepts(.attention))
     }
 
     /// The window manager is a regular process, so nothing else refuses it; and a click on the desktop is
     /// exact attention on one of its surfaces, so the refusal has to hold for attention too.
     func testWindowManagerIsRejectedEvenWhenAttentionNamesIt() {
-        XCTAssertFalse(ApplicationAdmissionResolver.accepts(isXpc: false, isZombie: false,
-            isKnownUserFacingException: false, isWindowManager: true, evidence: .discovery))
-        XCTAssertFalse(ApplicationAdmissionResolver.accepts(isXpc: false, isZombie: false,
-            isKnownUserFacingException: false, isWindowManager: true, evidence: .attention))
+        XCTAssertFalse(ApplicationKind.windowManager.accepts(.discovery))
+        XCTAssertFalse(ApplicationKind.windowManager.accepts(.attention))
     }
 }
 
@@ -370,8 +374,11 @@ final class ApplicationPidResolverTests: XCTestCase {
 final class WindowlessApplicationResolverTests: XCTestCase {
     private func accepts(isRegular: Bool = false, isTerminated: Bool = false,
                          hasPlaceholder: Bool = false, hasWindow: Bool = false) -> Bool {
-        WindowlessApplicationResolver.shouldCreate(isRegular: isRegular, isTerminated: isTerminated,
-            hasExistingPlaceholder: hasPlaceholder, hasNonPhantomWindow: hasWindow)
+        var windows = ApplicationWindows<NSObject>()
+        let placeholder = NSObject()
+        if hasPlaceholder { windows.insert(placeholder: placeholder, displacing: nil) }
+        if hasWindow { windows.insert(id: 1) }
+        return windows.placeholderChange(isRegular: isRegular, isTerminated: isTerminated, isPhantom: { _ in false }) == .insert
     }
 
     func testRegularWindowlessApplicationGetsPlaceholder() {

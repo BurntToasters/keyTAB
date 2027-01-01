@@ -40,6 +40,8 @@ Write the patch outside the repository. If `git apply` reports a file as missing
 
 ## 3. Apply and resolve
 
+AltTab 11.13.0 removed its test suite. KeyTab retains the tests and test target. The last upstream fixtures before that removal are available at `a2e9207b^`. Keep the KeyTab release scripts and feed format when comparing upstream updater settings.
+
 ```sh
 git apply --3way /path/outside/repo/upstream-vOLD-vNEW.patch
 ```

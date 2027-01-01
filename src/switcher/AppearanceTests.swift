@@ -6,7 +6,7 @@ final class AppearanceTests: XCTestCase {
         var actual: (CGFloat, CGFloat)
         for (model, (pixelWidth, pixelHeight), _, (expectedHorizontal, _), expectedArray) in screens {
             for (rowCount, expectedMin, expectedMax) in expectedArray {
-                actual = AppearanceTestable.goodValuesForThumbnailsWidthMinMax((pixelWidth * expectedHorizontal) / (pixelHeight * 0.8), CGFloat(rowCount))
+                actual = AppearanceLayout.thumbnailWidthTargets((pixelWidth * expectedHorizontal) / (pixelHeight * 0.8), CGFloat(rowCount))
                 XCTAssertEqual(actual.0, expectedMin, accuracy: 0.01, model)
                 XCTAssertEqual(actual.1, expectedMax, accuracy: 0.01, model)
             }
@@ -18,10 +18,10 @@ final class AppearanceTests: XCTestCase {
         var actual: Double
         for (model, _, (physicalWidth, physicalHeight), (expectedHorizontal, expectedVertical), _) in screens {
             // screen used horizontally
-            actual = AppearanceTestable.comfortableWidth(physicalWidth)
+            actual = AppearanceLayout.comfortableWidth(physicalWidth)
             XCTAssertEqual(actual, expectedHorizontal, accuracy: 0.01, model)
             // screen used vertically
-            actual = AppearanceTestable.comfortableWidth(physicalHeight)
+            actual = AppearanceLayout.comfortableWidth(physicalHeight)
             XCTAssertEqual(actual, expectedVertical, accuracy: 0.01, model)
         }
 
@@ -31,7 +31,7 @@ final class AppearanceTests: XCTestCase {
     /// default — the same clamp Windows 11 uses. Without this, ultrawides would fall to 0.45 just
     /// because we lack the data, which is worse than picking a sane default.
     func testComfortableWidthFallsBackToDefaultWhenPhysicalWidthIsNil() throws {
-        XCTAssertEqual(AppearanceTestable.comfortableWidth(nil), 0.9)
+        XCTAssertEqual(AppearanceLayout.comfortableWidth(nil), 0.9)
     }
 
     /// Portrait-oriented usage (aspectRatio < 1) takes the second formula branch with different
@@ -39,11 +39,11 @@ final class AppearanceTests: XCTestCase {
     func testGoodValuesForThumbnailsWidthMinMaxPortrait() throws {
         // aspectRatio = 0.5, rowsCount = 4 → minRatio = 1.3/4 = 0.325, maxRatio = 2.1/4 = 0.525
         // Then clamp: lo = max(0.09, 0.325) = 0.325, hi = min(0.30, 0.525) = 0.30
-        let (lo, hi) = AppearanceTestable.goodValuesForThumbnailsWidthMinMax(0.5, 4)
+        let (lo, hi) = AppearanceLayout.thumbnailWidthTargets(0.5, 4)
         XCTAssertEqual(lo, 0.325, accuracy: 0.001)
         XCTAssertEqual(hi, 0.30, accuracy: 0.001)
         // smaller portrait ratio with more rows → both fall into the clamp zone
-        let (lo2, hi2) = AppearanceTestable.goodValuesForThumbnailsWidthMinMax(0.5, 16)
+        let (lo2, hi2) = AppearanceLayout.thumbnailWidthTargets(0.5, 16)
         XCTAssertEqual(lo2, max(0.09, 1.3 / 16), accuracy: 0.001)
         XCTAssertEqual(hi2, min(0.30, 2.1 / 16), accuracy: 0.001)
     }

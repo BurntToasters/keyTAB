@@ -31,8 +31,8 @@ final class ProcessLivenessTests: XCTestCase {
         XCTAssertEqual(posix_spawn(&pid, "/usr/bin/true", nil, nil, &argv, environ), 0)
         // exited but not reaped: poll for the zombie state instead of waiting, since waiting reaps
         let deadline = Date().addingTimeInterval(5)
-        while !pid.isZombie() && Date() < deadline { usleep(5_000) }
-        XCTAssertTrue(pid.isZombie())
+        while pid.processStatus.value != .zombie && Date() < deadline { usleep(5_000) }
+        XCTAssertTrue(pid.processStatus.value == .zombie)
         XCTAssertTrue(pid.isAlive(), "a zombie still exists to the kernel; isZombie is the separate question")
         var status: Int32 = 0
         waitpid(pid, &status, 0)

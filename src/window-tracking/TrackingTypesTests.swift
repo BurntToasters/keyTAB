@@ -25,10 +25,10 @@ final class TrackingTypesTests: XCTestCase {
     }
 
     func testSnapshotAnswersOnlyApplyForTheNewestIssue() {
-        var order = QueryIssueOrder()
-        let old = order.issue()
-        let new = order.issue()
-        XCTAssertFalse(order.accepts(old))
-        XCTAssertTrue(order.accepts(new))
+        var order = SpaceQueryOrder()
+        let old = order.begin()
+        let new = order.begin()
+        XCTAssertFalse(order.finish(old) != nil)
+        XCTAssertTrue(order.finish(new) != nil)
     }
 }

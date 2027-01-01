@@ -100,7 +100,7 @@ or multi-display behavior, Intel behavior, or macOS 26 behavior.
 - **L3 — The keychain password is passed in argv** to `security` on the release host. This is a limitation of the
   `security` tool, so keep the release host single-user.
 - **L4 — Vendored dependencies have no update signal.** Check Sparkle releases at least every quarter and before
-  each KeyTab release. Checked 2026-12-24: the pin is 2.11.1, the latest release, and no published advisory is newer.
+  each KeyTab release. Checked 2026-12-31. The 2.11.2 pin includes the fix for GHSA-x8vx-9cjg-vr2f.
 - **L5 — Resolved in 0.1.3.** CI moved to `macos-26`: on `macos-15`, `actool` crashes compiling the Icon Composer
   `AppIcon.icon`, which failed every CI run since 0.1.1. Intel is build-only support and is not tested.
 - **L6 — Five inherited `TODO`s** outside tests. AltTab 11.10.2 removed the one about the Debug CLI port already

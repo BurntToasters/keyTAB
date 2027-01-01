@@ -1,12 +1,23 @@
 import XCTest
 
 final class PreferencesPersistenceProbeTests: XCTestCase {
-    private func facts(_ suite: String, exists: Bool, isSymlink: Bool, isWritable: Bool) -> PreferencesPersistenceProbe.SuiteFacts {
-        PreferencesPersistenceProbe.SuiteFacts(suiteName: suite, plistPath: "/Users/x/Library/Preferences/\(suite).plist", exists: exists, isSymlink: isSymlink, isWritable: isWritable)
+    private func facts(_ suite: String, exists: Bool, isSymlink: Bool, isWritable: Bool) -> (String, Lookup<PreferencesPersistenceProbe.FileState>) {
+        ("/Users/x/Library/Preferences/\(suite).plist", exists ? .present(isSymlink ? .symbolicLink : isWritable ? .writable : .unwritable) : .absent)
+    }
+
+    private enum Verdict: Equatable {
+        case ok
+        case broken(symlinkedPaths: [String], unwritablePaths: [String])
+    }
+
+    private func verdict(_ files: [(String, Lookup<PreferencesPersistenceProbe.FileState>)]) -> Verdict {
+        let values = Dictionary(uniqueKeysWithValues: files)
+        guard let result = PreferencesPersistenceProbe(files.map { $0.0 }, inspect: { values[$0]! }) else { return .ok }
+        return .broken(symlinkedPaths: result.symlinkedPaths, unwritablePaths: result.unwritablePaths)
     }
 
     func testEmptyIsOk() {
-        XCTAssertEqual(PreferencesPersistenceProbe.verdict([]), .ok)
+        XCTAssertEqual(verdict([]), .ok)
     }
 
     func testAbsentFilesAreOk() {
@@ -15,7 +26,7 @@ final class PreferencesPersistenceProbeTests: XCTestCase {
             facts("a", exists: false, isSymlink: false, isWritable: true),
             facts("b", exists: false, isSymlink: true, isWritable: false),
         ]
-        XCTAssertEqual(PreferencesPersistenceProbe.verdict(f), .ok)
+        XCTAssertEqual(verdict(f), .ok)
     }
 
     func testWritableRegularFilesAreOk() {
@@ -23,25 +34,25 @@ final class PreferencesPersistenceProbeTests: XCTestCase {
             facts("a", exists: true, isSymlink: false, isWritable: true),
             facts("b", exists: true, isSymlink: false, isWritable: true),
         ]
-        XCTAssertEqual(PreferencesPersistenceProbe.verdict(f), .ok)
+        XCTAssertEqual(verdict(f), .ok)
     }
 
     func testSymlinkIsBroken() {
         let f = [facts("a", exists: true, isSymlink: true, isWritable: true)]
-        XCTAssertEqual(PreferencesPersistenceProbe.verdict(f),
+        XCTAssertEqual(verdict(f),
             .broken(symlinkedPaths: ["/Users/x/Library/Preferences/a.plist"], unwritablePaths: []))
     }
 
     func testUnwritableRegularFileIsBroken() {
         let f = [facts("a", exists: true, isSymlink: false, isWritable: false)]
-        XCTAssertEqual(PreferencesPersistenceProbe.verdict(f),
+        XCTAssertEqual(verdict(f),
             .broken(symlinkedPaths: [], unwritablePaths: ["/Users/x/Library/Preferences/a.plist"]))
     }
 
     func testSymlinkWinsOverWritability() {
         // A symlink whose link node also reports non-writable is classified as symlinked only.
         let f = [facts("a", exists: true, isSymlink: true, isWritable: false)]
-        XCTAssertEqual(PreferencesPersistenceProbe.verdict(f),
+        XCTAssertEqual(verdict(f),
             .broken(symlinkedPaths: ["/Users/x/Library/Preferences/a.plist"], unwritablePaths: []))
     }
 
@@ -52,7 +63,7 @@ final class PreferencesPersistenceProbeTests: XCTestCase {
             facts("root", exists: true, isSymlink: false, isWritable: false),
             facts("absent", exists: false, isSymlink: false, isWritable: true),
         ]
-        XCTAssertEqual(PreferencesPersistenceProbe.verdict(f),
+        XCTAssertEqual(verdict(f),
             .broken(symlinkedPaths: ["/Users/x/Library/Preferences/link.plist"],
                     unwritablePaths: ["/Users/x/Library/Preferences/root.plist"]))
     }

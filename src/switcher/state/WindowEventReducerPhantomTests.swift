@@ -16,38 +16,34 @@ final class WindowEventReducerPhantomTests: XCTestCase {
     /// `isOrderedIn` is what the CGS "visible" list used to stand in for. The kernel reads the WindowServer
     /// bit now, so a test that means "this window is on screen" says so on the window rather than by putting
     /// its wid in a list argument.
-    private func slackWindow(latchedPhantom: Bool = true, lastFocusOrder: Int = 0,
+    private func slackWindow(wid: CGWindowID = slackWid, latchedPhantom: Bool = true, lastFocusOrder: Int = 0,
                              isOrderedIn: Bool = false) -> TrackedWindow {
-        TrackedWindow(id: "wid-\(Self.slackWid)", wid: Self.slackWid, pid: Self.slackPid, title: "Slack",
+        TrackedWindow(key: .init(wid: wid, pid: Self.slackPid), title: "Slack",
             size: CGSize(width: 2056, height: 1204), position: CGPoint(x: 0, y: 40),
-            spaceIds: [1], spaceIndexes: [1], isOnAllSpaces: false, spaceIsBorrowed: false,
-            isFullscreen: false, isFullscreenMirrored: false, isMinimized: false, isMainWindow: false,
-            isWindowlessApp: false, cgsPhantomLatch: latchedPhantom, isOrderedIn: isOrderedIn,
+            placement: SpacePlacement([1], indexById: Dictionary(uniqueKeysWithValues: zip([1], [1]))),
+            fullscreen: .init(observed: false), isMinimized: false, isMainWindow: false,
+            cgsPhantomLatch: latchedPhantom, isOrderedIn: isOrderedIn,
             lastFocusOrder: lastFocusOrder, creationOrder: 1, hasThumbnail: true)
     }
 
     /// Another app's window, so the MRU has somewhere to shift a bump to (`applyFocusAndBump` is a no-op on
     /// a one-window list) and so "not frontmost" has a plausible owner.
     private func otherAppWindow(order: Int) -> TrackedWindow {
-        TrackedWindow(id: "wid-\(Self.otherWid)", wid: Self.otherWid, pid: Self.otherPid, title: "Chrome",
+        TrackedWindow(key: .init(wid: Self.otherWid, pid: Self.otherPid), title: "Chrome",
             size: CGSize(width: 2056, height: 1204), position: CGPoint(x: 0, y: 40),
-            spaceIds: [1], spaceIndexes: [1], isOnAllSpaces: false, spaceIsBorrowed: false,
-            isFullscreen: false, isFullscreenMirrored: false, isMinimized: false, isMainWindow: false,
-            isWindowlessApp: false, cgsPhantomLatch: false, lastFocusOrder: order,
+            placement: SpacePlacement([1], indexById: Dictionary(uniqueKeysWithValues: zip([1], [1]))),
+            fullscreen: .init(observed: false), isMinimized: false, isMainWindow: false,
+            cgsPhantomLatch: false, lastFocusOrder: order,
             creationOrder: 2, hasThumbnail: true)
     }
 
     private func state(_ windows: [TrackedWindow], appIsActive: Bool = false) -> TrackedWindowState {
         var s = TrackedWindowState()
-        s.windows = windows
-        s.apps[Self.slackPid] = TrackedApp(
-            state: ApplicationState(pid: Self.slackPid, bundleIdentifier: "com.tinyspeck.slackmacgap",
-                                    localizedName: "Slack", isHidden: false),
-            isActive: appIsActive)
-        s.apps[Self.otherPid] = TrackedApp(
-            state: ApplicationState(pid: Self.otherPid, bundleIdentifier: "com.google.Chrome",
-                                    localizedName: "Google Chrome", isHidden: false),
-            isActive: false)
+        s.windows = TrackedWindows(windows)
+        s.apps[Self.slackPid] = ApplicationState(pid: Self.slackPid, bundleIdentifier: "com.tinyspeck.slackmacgap",
+                                    localizedName: "Slack", isHidden: false)
+        s.apps[Self.otherPid] = ApplicationState(pid: Self.otherPid, bundleIdentifier: "com.google.Chrome",
+                                    localizedName: "Google Chrome", isHidden: false)
         s.visibleSpaces = [1]
         s.currentSpaceId = 1
         s.spaceIndexById = [1: 1]
@@ -242,9 +238,7 @@ final class WindowEventReducerPhantomTests: XCTestCase {
     /// is the duplicate-tile bug in the other direction.
     func testPhantomWithAnotherRealWindowLeftEmitsNoAdd() {
         let secondWid: CGWindowID = Self.slackWid + 1
-        var second = slackWindow(latchedPhantom: false, lastFocusOrder: 1, isOrderedIn: true)
-        second.wid = secondWid
-        second.id = "wid-\(secondWid)"
+        let second = slackWindow(wid: secondWid, latchedPhantom: false, lastFocusOrder: 1, isOrderedIn: true)
         var s = state([slackWindow(latchedPhantom: false), second])
         let effects = WindowEventReducer.reduce(&s, .cgsWindowListsRead(
             visible: [secondWid], all: [Self.slackWid, secondWid], queried: [Self.slackWid, secondWid]))

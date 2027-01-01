@@ -13,9 +13,8 @@ final class ExceptionMatcherTests: XCTestCase {
     }
 
     private func ws(title: String = "", isWindowlessApp: Bool = false) -> WindowState {
-        WindowState(id: "w", isPhantom: false, isWindowlessApp: isWindowlessApp,
-                    isFullscreen: false, isMinimized: false, isTabbed: false, isOnAllSpaces: false,
-                    spaceIds: [], spaceIndexes: [], lastFocusOrder: 0, creationOrder: 0, title: title)
+        WindowState(isPhantom: false, isWindowlessApp: isWindowlessApp,
+                    isFullscreen: false, isMinimized: false, isTabbed: false, spaceIds: [], title: title)
     }
 
     private func appState(bundleId: String? = nil) -> ApplicationState {
@@ -183,33 +182,44 @@ final class ShortcutExceptionContextResolverTests: XCTestCase {
 
     private func window(_ wid: UInt32, fullscreen: Bool, currentSpace: Bool = true)
         -> FullscreenWindowEvidence {
-        FullscreenWindowEvidence(pid: process.pid, wid: wid, isFullscreen: fullscreen,
+        FullscreenWindowEvidence(identity: WindowIdentity(process: process, wid: wid), isFullscreen: fullscreen,
             isOnCurrentSpace: currentSpace)
     }
 
     func testExactAttentionUsesOnlyTheAttendedWindowsFullscreenState() {
         let context = CurrentUserContext.window(WindowIdentity(process: process, wid: 1))
-        XCTAssertFalse(ShortcutExceptionContextResolver.isFullscreen(context, appPid: process.pid,
+        XCTAssertFalse(ShortcutExceptionContextResolver.isFullscreen(context, process: process,
             activeWindowIsFullscreen: true,
             windows: [window(1, fullscreen: false), window(2, fullscreen: true)]))
     }
 
     func testExactAttentionRecognizesFullscreenOutsideCurrentSpaceCache() {
         let context = CurrentUserContext.window(WindowIdentity(process: process, wid: 1))
-        XCTAssertTrue(ShortcutExceptionContextResolver.isFullscreen(context, appPid: process.pid,
+        XCTAssertTrue(ShortcutExceptionContextResolver.isFullscreen(context, process: process,
             activeWindowIsFullscreen: false, windows: [window(1, fullscreen: true, currentSpace: false)]))
     }
 
     func testUnknownAndAppOnlyAttentionKeepConservativeFallback() {
-        XCTAssertTrue(ShortcutExceptionContextResolver.isFullscreen(.unknown, appPid: process.pid,
+        XCTAssertTrue(ShortcutExceptionContextResolver.isFullscreen(.unknown, process: process,
             activeWindowIsFullscreen: false, windows: [window(2, fullscreen: true)]))
-        XCTAssertTrue(ShortcutExceptionContextResolver.isFullscreen(.application(process), appPid: process.pid,
+        XCTAssertTrue(ShortcutExceptionContextResolver.isFullscreen(.application(process), process: process,
             activeWindowIsFullscreen: true, windows: []))
     }
 
     func testMissingExactWindowKeepsConservativeFallback() {
         let context = CurrentUserContext.window(WindowIdentity(process: process, wid: 99))
-        XCTAssertTrue(ShortcutExceptionContextResolver.isFullscreen(context, appPid: process.pid,
+        XCTAssertTrue(ShortcutExceptionContextResolver.isFullscreen(context, process: process,
             activeWindowIsFullscreen: false, windows: [window(2, fullscreen: true)]))
+    }
+}
+
+private extension ExceptionMatcher {
+    static func hideMatches(_ entry: ExceptionEntry, _ window: WindowState, activeAppOverride: Bool = false) -> Bool {
+        HideRule(entry)?.hides(window, explicitlyRequested: activeAppOverride) ?? false
+    }
+
+    static func hidesWindow(_ window: WindowState, _ app: ApplicationState,
+                            exceptions: [ExceptionEntry], activeAppOverride: Bool = false) -> Bool {
+        ExceptionMatcher(.init(exceptions)).hidesWindow(window, app, activeAppOverride: activeAppOverride)
     }
 }

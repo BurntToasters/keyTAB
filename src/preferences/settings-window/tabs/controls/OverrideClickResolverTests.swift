@@ -22,8 +22,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testNoOpWhenClickingDisplayedGlobal() {
         let decision = OverrideClickResolver.decide(
             newIndex: 1,
-            hasOverride: false,
-            storedOverrideValue: "0",
+            stored: .absent,
             globalIndex: 1,
             valueAtIndex: identity)
         XCTAssertEqual(decision, .skip)
@@ -33,8 +32,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testNoOpWhenClickingDisplayedOverride() {
         let decision = OverrideClickResolver.decide(
             newIndex: 2,
-            hasOverride: true,
-            storedOverrideValue: "2",
+            stored: .present(2),
             globalIndex: 0,
             valueAtIndex: identity)
         XCTAssertEqual(decision, .skip)
@@ -46,8 +44,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testOverrideStaysSetWhenItsValueMatchesGlobal() {
         let decision = OverrideClickResolver.decide(
             newIndex: 1,
-            hasOverride: true,
-            storedOverrideValue: "1",
+            stored: .present(1),
             globalIndex: 1,
             valueAtIndex: identity)
         XCTAssertEqual(decision, .skip,
@@ -63,8 +60,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testNoOpWhenRegisteredDefaultDiffersFromGlobal() {
         let decision = OverrideClickResolver.decide(
             newIndex: 3,                    // user clicks Auto (currently displayed)
-            hasOverride: false,
-            storedOverrideValue: "1",       // registered default = Medium (= UserDefaults value)
+            stored: .absent,       // registered default = Medium (= UserDefaults value)
             globalIndex: 3,                 // global = Auto = displayed
             valueAtIndex: identity)
         XCTAssertEqual(decision, .skip,
@@ -78,8 +74,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testWriteOverrideOnClickAwayFromGlobal() {
         let decision = OverrideClickResolver.decide(
             newIndex: 2,
-            hasOverride: false,
-            storedOverrideValue: "0",
+            stored: .absent,
             globalIndex: 0,
             valueAtIndex: identity)
         XCTAssertEqual(decision, .write(value: "2"))
@@ -90,8 +85,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testWriteOverrideOnClickAwayFromExistingOverride() {
         let decision = OverrideClickResolver.decide(
             newIndex: 0,
-            hasOverride: true,
-            storedOverrideValue: "3",
+            stored: .present(3),
             globalIndex: 1,
             valueAtIndex: identity)
         XCTAssertEqual(decision, .write(value: "0"))
@@ -103,8 +97,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testWritesOverrideWhenClickValueEqualsRegisteredDefault() {
         let decision = OverrideClickResolver.decide(
             newIndex: 1,                    // user clicks Hold
-            hasOverride: false,
-            storedOverrideValue: "1",       // registered default = Hold (same as new value)
+            stored: .absent,       // registered default = Hold (same as new value)
             globalIndex: 0,                 // global = Focus (≠ Hold)
             valueAtIndex: identity)
         XCTAssertEqual(decision, .write(value: "1"),
@@ -118,8 +111,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testWriteOverrideEvenWhenNewValueMatchesGlobal() {
         let decision = OverrideClickResolver.decide(
             newIndex: 1,                    // user clicks Medium
-            hasOverride: true,
-            storedOverrideValue: "3",       // override is Auto (≠ Medium)
+            stored: .present(3),       // override is Auto (≠ Medium)
             globalIndex: 1,                 // global is Medium (= new value)
             valueAtIndex: identity)
         XCTAssertEqual(decision, .write(value: "1"),
@@ -134,8 +126,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testValueAtIndexEncoderIsHonored() {
         let decision = OverrideClickResolver.decide(
             newIndex: 2,
-            hasOverride: false,
-            storedOverrideValue: nil,
+            stored: .absent,
             globalIndex: 0,
             valueAtIndex: { ["small", "medium", "large", "auto"][$0] })
         XCTAssertEqual(decision, .write(value: "large"))
@@ -148,8 +139,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testStoredOverrideMalformedFallsThroughToWrite() {
         let decision = OverrideClickResolver.decide(
             newIndex: 0,
-            hasOverride: true,
-            storedOverrideValue: "not-a-number",
+            stored: .unknown,
             globalIndex: 0,
             valueAtIndex: identity)
         XCTAssertEqual(decision, .write(value: "0"))
@@ -161,8 +151,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testNilStoredOverrideWithMatchingGlobalIsSkip() {
         let decision = OverrideClickResolver.decide(
             newIndex: 2,
-            hasOverride: false,
-            storedOverrideValue: nil,
+            stored: .absent,
             globalIndex: 2,
             valueAtIndex: identity)
         XCTAssertEqual(decision, .skip)
@@ -174,8 +163,7 @@ final class OverrideClickResolverTests: XCTestCase {
     func testHasOverrideTrueWithNilStoredFallsThroughToWrite() {
         let decision = OverrideClickResolver.decide(
             newIndex: 0,
-            hasOverride: true,
-            storedOverrideValue: nil,
+            stored: .unknown,
             globalIndex: 0,
             valueAtIndex: identity)
         XCTAssertEqual(decision, .write(value: "0"),

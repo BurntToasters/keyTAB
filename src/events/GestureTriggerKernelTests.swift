@@ -23,25 +23,22 @@ final class GestureTriggerKernelTests: XCTestCase {
 
     /// A frame where every listed touch is both active and down. `fingersDown` defaults to the number
     /// of active touches, which is the common case.
-    private func frame(_ touches: [GestureTouch], fingersDown: Int? = nil, down: Set<String>? = nil,
+    private func frame(_ touches: [GestureTouch], down: Set<String>? = nil,
                        required: Int = 4, horizontal: Bool = true) -> GestureTriggerKernel.Frame {
         GestureTriggerKernel.Frame(
-            fingersDown: fingersDown ?? touches.count,
-            activeTouches: touches,
-            touchesDownIds: down ?? Set(touches.map { $0.id }),
-            requiredFingers: required,
-            horizontal: horizontal)
+            active: touches, down: down ?? Set(touches.map { $0.id }),
+            swipe: .init(fingers: .init(rawValue: required)!, horizontal: horizontal))
     }
 
     /// Every finger off the trackpad.
     private var liftFrame: GestureTriggerKernel.Frame {
-        frame([], fingersDown: 0)
+        frame([])
     }
 
     private static let fourFingers = ["A", "B", "C", "D"]
 
     /// Lands four fingers mid-trackpad; the first frame of a gesture only re-bases, never triggers.
-    private func land(_ kernel: GestureTriggerKernel, horizontal: Bool = true, required: Int = 4) {
+    private func land(_ kernel: inout GestureTriggerKernel, horizontal: Bool = true, required: Int = 4) {
         let ids = Array(Self.fourFingers.prefix(required))
         XCTAssertEqual(kernel.handle(frame(began(ids, x: 0.5, y: 0.5), required: required, horizontal: horizontal)), .ignore)
     }
@@ -52,7 +49,7 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// during the life of the touch". A lifted finger's start position must go, or a recycled identity
     /// inherits it and the measured travel is another finger's, from another gesture.
     func testRecycledIdentityIsNotMistakenForAnOngoingTouch() {
-        let tracker = GestureTracker()
+        var tracker = GestureTracker()
         XCTAssertTrue(tracker.isNewGesture(began(["A", "B"], x: 0.5, y: 0.5)))
         XCTAssertFalse(tracker.isNewGesture(moved(["A", "B"], x: 0.5, y: 0.5)))
         tracker.prune(toTouchesDown: []) // the fingers leave the trackpad
@@ -67,7 +64,7 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// for one event drops out of `activeTouches` but must keep its start position, or every pause
     /// re-bases the gesture and the swipe needs extra travel.
     func testStationaryFingerKeepsItsStartPosition() {
-        let tracker = GestureTracker()
+        var tracker = GestureTracker()
         XCTAssertTrue(tracker.isNewGesture(began(Self.fourFingers, x: 0.5, y: 0.5)))
         tracker.prune(toTouchesDown: Set(Self.fourFingers)) // D is stationary, but still down
         XCTAssertFalse(tracker.isNewGesture(moved(["A", "B", "C"], x: 0.55, y: 0.5)))
@@ -77,14 +74,14 @@ final class GestureTriggerKernelTests: XCTestCase {
 
     /// `.began` is the OS saying the touch is new, and it wins over having a start position on file.
     func testBeganPhaseAlwaysStartsANewGesture() {
-        let tracker = GestureTracker()
+        var tracker = GestureTracker()
         XCTAssertTrue(tracker.isNewGesture(began(["A"], x: 0.5, y: 0.5)))
         XCTAssertTrue(tracker.isNewGesture(began(["A"], x: 0.2, y: 0.5)))
         XCTAssertEqual(tracker.distances(moved(["A"], x: 0.2, y: 0.5)), [.zero]) // re-based to 0.2
     }
 
     func testTouchWithUnreadablePositionIsSkippedNotMeasured() {
-        let tracker = GestureTracker()
+        var tracker = GestureTracker()
         let unreadable = [GestureTouch(id: "A", position: nil, isBegan: true)]
         XCTAssertTrue(tracker.isNewGesture(unreadable))
         XCTAssertTrue(tracker.distances(unreadable).isEmpty)
@@ -95,8 +92,8 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// Wandering across the gesture's axis cancels the swipe for the rest of the gesture. Intended:
     /// it mirrors the native Space swipe.
     func testOffAxisWanderCancelsTheSwipeForTheRestOfTheGesture() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         // 0.15 across the axis, well past maxSwipeDistanceInWrongDirection
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.5, y: 0.65))), .ignore)
         // a clean 0.2 along the axis would trigger, but this gesture is spent
@@ -107,86 +104,86 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// outlive it: this is what used to kill gestures until KeyTab was relaunched, because
     /// `swipeStillPossible` gates its own recomputation and nothing on this path cleared it.
     func testCancelledSwipeDoesNotSurviveTheFingersBeingRaised() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.5, y: 0.65))), .ignore) // cancelled
         XCTAssertEqual(kernel.handle(liftFrame), .ignore)
-        land(kernel)
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.7, y: 0.5))), .trigger)
     }
 
     /// A single finger left on the trackpad is pointer mode, not a gesture: it ends the gesture too.
     /// This is the frame the pre-fix code reached constantly while clearing only half the state.
     func testCancelledSwipeDoesNotSurviveDownToOneFinger() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.5, y: 0.65))), .ignore) // cancelled
-        XCTAssertEqual(kernel.handle(frame(moved(["A"], x: 0.5, y: 0.5), fingersDown: 1)), .ignore)
-        land(kernel)
+        XCTAssertEqual(kernel.handle(frame(moved(["A"], x: 0.5, y: 0.5))), .ignore)
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.7, y: 0.5))), .trigger)
     }
 
     /// `reset()` is what `TrackpadEvents.reset` calls when a switcher session ends; it must clear the
     /// latch too. The pre-fix code deliberately skipped the trigger state here.
     func testResetClearsACancelledSwipe() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.5, y: 0.65))), .ignore) // cancelled
         kernel.reset()
-        land(kernel)
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.7, y: 0.5))), .trigger)
     }
 
     // MARK: - C. Triggering
 
     func testHorizontalSwipeTriggers() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.55, y: 0.5))), .trigger)
     }
 
     func testVerticalSwipeTriggersWhenTheGestureIsVertical() {
-        let kernel = GestureTriggerKernel()
-        land(kernel, horizontal: false)
+        var kernel = GestureTriggerKernel()
+        land(&kernel, horizontal: false)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.5, y: 0.55), horizontal: false)), .trigger)
     }
 
     /// Below `minSwipeDistance` nothing happens yet — the same grace the native Space swipe takes.
     func testSwipeShorterThanTheMinimumDoesNotTrigger() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.505, y: 0.5))), .ignore)
     }
 
     /// A vertical swipe under a horizontal configuration is the native gesture, not ours.
     func testSwipeAlongTheOtherAxisDoesNotTrigger() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.5, y: 0.7))), .ignore)
     }
 
     /// The first frame only records where the fingers started.
     func testFirstFrameOfAGestureNeverTriggers() {
-        let kernel = GestureTriggerKernel()
+        var kernel = GestureTriggerKernel()
         XCTAssertEqual(kernel.handle(frame(began(Self.fourFingers, x: 0.9, y: 0.5))), .ignore)
     }
 
     func testThreeFingersDoNotTriggerAFourFingerGesture() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(["A", "B", "C"], x: 0.7, y: 0.5), down: Set(Self.fourFingers))), .ignore)
     }
 
     func testThreeFingerGestureTriggersOnThreeFingers() {
-        let kernel = GestureTriggerKernel()
-        land(kernel, required: 3)
+        var kernel = GestureTriggerKernel()
+        land(&kernel, required: 3)
         XCTAssertEqual(kernel.handle(frame(moved(["A", "B", "C"], x: 0.55, y: 0.5), required: 3)), .trigger)
     }
 
     /// AltTab #5499: Universal Control forwards indirect touches whose position can't be read. With no
     /// readable position there is no distance to check, and we must not trigger on that emptiness.
     func testUnreadablePositionsNeverTrigger() {
-        let kernel = GestureTriggerKernel()
+        var kernel = GestureTriggerKernel()
         let unreadable = Self.fourFingers.map { GestureTouch(id: $0, position: nil, isBegan: false) }
         XCTAssertEqual(kernel.handle(frame(unreadable)), .ignore) // records nothing
         XCTAssertEqual(kernel.handle(frame(unreadable)), .ignore)
@@ -197,7 +194,7 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// A fifth finger travelling means the user is doing something else (a system swipe, a scroll);
     /// we must not read the remaining fingers as our gesture. Prevents 4→3 and 2→3 triggers.
     func testExtraTravellingFingerBlocksTheTrigger() {
-        let kernel = GestureTriggerKernel()
+        var kernel = GestureTriggerKernel()
         let five = Self.fourFingers + ["E"]
         XCTAssertEqual(kernel.handle(frame(began(five, x: 0.5, y: 0.5))), .ignore)
         XCTAssertEqual(kernel.handle(frame(moved(five, x: 0.6, y: 0.5))), .ignore) // claimed
@@ -206,12 +203,12 @@ final class GestureTriggerKernelTests: XCTestCase {
     }
 
     func testClaimedFingersAreReleasedWhenTheFingersAreRaised() {
-        let kernel = GestureTriggerKernel()
+        var kernel = GestureTriggerKernel()
         let five = Self.fourFingers + ["E"]
         XCTAssertEqual(kernel.handle(frame(began(five, x: 0.5, y: 0.5))), .ignore)
         XCTAssertEqual(kernel.handle(frame(moved(five, x: 0.6, y: 0.5))), .ignore) // claimed
         XCTAssertEqual(kernel.handle(liftFrame), .ignore)
-        land(kernel)
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.7, y: 0.5))), .trigger)
     }
 
@@ -220,20 +217,20 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// Recorded so that, once the switcher is open, "the user lifted the fingers that swiped" can be
     /// told from "the user lifted a thumb they were resting".
     func testMaxFingersDownIsRecordedDuringTheTrigger() {
-        let kernel = GestureTriggerKernel()
+        var kernel = GestureTriggerKernel()
         let ids = Self.fourFingers + ["E"] // a resting thumb, stationary so not active
-        XCTAssertEqual(kernel.handle(frame(began(Self.fourFingers, x: 0.5, y: 0.5), fingersDown: 5, down: Set(ids))), .ignore)
-        XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.55, y: 0.5), fingersDown: 5, down: Set(ids))), .trigger)
+        XCTAssertEqual(kernel.handle(frame(began(Self.fourFingers, x: 0.5, y: 0.5), down: Set(ids))), .ignore)
+        XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.55, y: 0.5), down: Set(ids))), .trigger)
         XCTAssertEqual(kernel.maxFingersDownDuringTrigger, 5)
     }
 
     /// It describes one trigger, so it must not leak into the next gesture — a stale 5 would make the
     /// switcher focus on release a finger too early.
     func testMaxFingersDownIsClearedWhenTheGestureEnds() {
-        let kernel = GestureTriggerKernel()
+        var kernel = GestureTriggerKernel()
         let ids = Self.fourFingers + ["E"]
-        XCTAssertEqual(kernel.handle(frame(began(Self.fourFingers, x: 0.5, y: 0.5), fingersDown: 5, down: Set(ids))), .ignore)
-        XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.55, y: 0.5), fingersDown: 5, down: Set(ids))), .trigger)
+        XCTAssertEqual(kernel.handle(frame(began(Self.fourFingers, x: 0.5, y: 0.5), down: Set(ids))), .ignore)
+        XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.55, y: 0.5), down: Set(ids))), .trigger)
         XCTAssertEqual(kernel.handle(liftFrame), .ignore)
         XCTAssertEqual(kernel.maxFingersDownDuringTrigger, 0)
     }
@@ -246,8 +243,8 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// with the start positions. The off-axis cancel is scoped to the finger-down session, so only
     /// raising the fingers may clear it.
     func testOffAxisWanderIsNotForgivenByAFingerPausing() {
-        let kernel = GestureTriggerKernel()
-        land(kernel)
+        var kernel = GestureTriggerKernel()
+        land(&kernel)
         XCTAssertEqual(kernel.handle(frame(moved(Self.fourFingers, x: 0.5, y: 0.75))), .ignore) // cancelled
         // one finger goes stationary for a single event: still down, just not active
         XCTAssertEqual(kernel.handle(frame(moved(["A", "B", "C"], x: 0.5, y: 0.75), down: Set(Self.fourFingers))), .ignore)
@@ -261,7 +258,7 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// makes "only *more* fingers than we want claim the session" the safe rule, and the reason the
     /// stricter `!=` version was reverted.
     func testFingersArrivingOneByOneStillTrigger() {
-        let kernel = GestureTriggerKernel()
+        var kernel = GestureTriggerKernel()
         XCTAssertEqual(kernel.handle(frame(began(["A"], x: 0.5, y: 0.5), required: 3)), .ignore)
         XCTAssertEqual(kernel.handle(frame(began(["B"], x: 0.5, y: 0.5) + moved(["A"], x: 0.51, y: 0.5), required: 3)), .ignore)
         XCTAssertEqual(kernel.handle(frame(began(["C"], x: 0.5, y: 0.5) + moved(["A", "B"], x: 0.52, y: 0.5), required: 3)), .ignore)
@@ -274,8 +271,8 @@ final class GestureTriggerKernelTests: XCTestCase {
     /// long-standing behaviour and it is the strict side of the trade, so it is pinned here rather than
     /// removed: `minSwipeDistance` is 1.5% of the trackpad, so in the hand it costs a little more travel.
     func testFingerPausingMidSwipeOnlyRestartsTheMeasurement() {
-        let kernel = GestureTriggerKernel()
-        land(kernel, required: 3)
+        var kernel = GestureTriggerKernel()
+        land(&kernel, required: 3)
         XCTAssertEqual(kernel.handle(frame(moved(["A", "B"], x: 0.53, y: 0.5), down: ["A", "B", "C"], required: 3)), .ignore)
         // measurement re-bases here, rather than counting the 0.03 travelled before the pause
         XCTAssertEqual(kernel.handle(frame(moved(["A", "B", "C"], x: 0.56, y: 0.5), required: 3)), .ignore)

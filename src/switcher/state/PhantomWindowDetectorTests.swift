@@ -9,10 +9,9 @@ final class PhantomWindowDetectorTests: XCTestCase {
 
     private func ws(isPhantom: Bool = false, isMinimized: Bool = false, isTabbed: Bool = false,
                     spaceIds: [UInt64] = []) -> WindowState {
-        WindowState(id: "w", isPhantom: isPhantom, isWindowlessApp: false,
+        WindowState(isPhantom: isPhantom, isWindowlessApp: false,
                     isFullscreen: false, isMinimized: isMinimized, isTabbed: isTabbed,
-                    isOnAllSpaces: false, spaceIds: spaceIds, spaceIndexes: [],
-                    lastFocusOrder: 0, creationOrder: 0, title: "Title")
+                    spaceIds: spaceIds, title: "Title")
     }
 
     private func appState(appIsHidden: Bool = false) -> ApplicationState {
@@ -67,39 +66,39 @@ final class PhantomWindowDetectorTests: XCTestCase {
     func testMissingFromAllListsIsPhantom() {
         // Joplin / Sprig: CGS dropped the WID from every Space.
         XCTAssertTrue(PhantomWindowDetector.cgsVerdict(ws(spaceIds: []), appState(),
-            inVisibleList: false, inAllList: false, isOrderedIn: false, alpha: 1, visibleSpaceIds: []))
+            membership: .missing, isOrderedIn: false, alpha: 1, visibleSpaceIds: []))
     }
 
     func testOrderedInIsNotPhantom() {
         XCTAssertFalse(PhantomWindowDetector.cgsVerdict(ws(spaceIds: [1]), appState(),
-            inVisibleList: false, inAllList: true, isOrderedIn: true, alpha: 1, visibleSpaceIds: [1]))
+            membership: .invisible, isOrderedIn: true, alpha: 1, visibleSpaceIds: [1]))
     }
 
     func testOrderedOutOnVisibleSpaceIsPhantom() {
         // Codex / Slack: on the current visible Space, alive otherwise, but the WindowServer is not
         // showing it — the `orderOut:` / `show:false` family.
         XCTAssertTrue(PhantomWindowDetector.cgsVerdict(ws(spaceIds: [1]), appState(),
-            inVisibleList: false, inAllList: true, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
+            membership: .invisible, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
     }
 
     func testOtherSpaceWindowIsNotPhantom() {
         XCTAssertFalse(PhantomWindowDetector.cgsVerdict(ws(spaceIds: [2]), appState(),
-            inVisibleList: false, inAllList: true, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
+            membership: .invisible, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
     }
 
     func testMinimizedIsNotPhantom() {
         XCTAssertFalse(PhantomWindowDetector.cgsVerdict(ws(isMinimized: true, spaceIds: [1]), appState(),
-            inVisibleList: false, inAllList: true, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
+            membership: .invisible, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
     }
 
     func testHiddenAppIsNotPhantom() {
         XCTAssertFalse(PhantomWindowDetector.cgsVerdict(ws(spaceIds: [1]), appState(appIsHidden: true),
-            inVisibleList: false, inAllList: true, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
+            membership: .invisible, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
     }
 
     func testTabbedIsNotPhantom() {
         XCTAssertFalse(PhantomWindowDetector.cgsVerdict(ws(isTabbed: true, spaceIds: [1]), appState(),
-            inVisibleList: false, inAllList: true, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
+            membership: .invisible, isOrderedIn: false, alpha: 1, visibleSpaceIds: [1]))
     }
 
     func testTabbedMissingFromAllListsIsNotPhantom() {
@@ -107,13 +106,13 @@ final class PhantomWindowDetectorTests: XCTestCase {
         // even though its spaceIds are backfilled from the active sibling. The legitimate-window exemption
         // must beat the strong signal, or the tab disappears (fullscreen-tab / "separate window per tab").
         XCTAssertFalse(PhantomWindowDetector.cgsVerdict(ws(isTabbed: true, spaceIds: [4]), appState(),
-            inVisibleList: false, inAllList: false, isOrderedIn: false, alpha: 1, visibleSpaceIds: [4]))
+            membership: .missing, isOrderedIn: false, alpha: 1, visibleSpaceIds: [4]))
     }
 
     func testMinimizedMissingFromAllListsIsNotPhantom() {
         // Same exemption for a minimized window CGS dropped from its per-Space lists.
         XCTAssertFalse(PhantomWindowDetector.cgsVerdict(ws(isMinimized: true, spaceIds: []), appState(),
-            inVisibleList: false, inAllList: false, isOrderedIn: false, alpha: 1, visibleSpaceIds: []))
+            membership: .missing, isOrderedIn: false, alpha: 1, visibleSpaceIds: []))
     }
 
     // MARK: - C. the two exact facts, each against the case the inference got wrong
@@ -123,7 +122,7 @@ final class PhantomWindowDetectorTests: XCTestCase {
         // it is still invisible to the user. Only alpha says so — AX lists it as an ordinary
         // AXStandardWindow, so no accessibility signal can ever catch this family.
         XCTAssertTrue(PhantomWindowDetector.cgsVerdict(ws(spaceIds: [1]), appState(),
-            inVisibleList: true, inAllList: true, isOrderedIn: true, alpha: 0, visibleSpaceIds: [1]))
+            membership: .visible, isOrderedIn: true, alpha: 0, visibleSpaceIds: [1]))
         XCTAssertTrue(PhantomWindowDetector.syncVerdict(ws(spaceIds: [1]), appState(),
             isOrderedIn: true, alpha: 0))
     }
@@ -134,7 +133,7 @@ final class PhantomWindowDetectorTests: XCTestCase {
         // threaded from the MRU into a pure kernel; the ordered-in bit settles it as a fact about the
         // window rather than about where the user is looking.
         XCTAssertFalse(PhantomWindowDetector.cgsVerdict(ws(spaceIds: []), appState(),
-            inVisibleList: false, inAllList: true, isOrderedIn: true, alpha: 1, visibleSpaceIds: [1]))
+            membership: .invisible, isOrderedIn: true, alpha: 1, visibleSpaceIds: [1]))
         XCTAssertFalse(PhantomWindowDetector.syncVerdict(ws(spaceIds: []), appState(),
             isOrderedIn: true, alpha: 1))
     }
@@ -143,6 +142,6 @@ final class PhantomWindowDetectorTests: XCTestCase {
         // The exemption is not unconditional: a wid CGS dropped from every list is gone, and a stale
         // ordered-in bit must not bring it back. Resurrecting it here would undo AltTab #5714.
         XCTAssertTrue(PhantomWindowDetector.cgsVerdict(ws(spaceIds: []), appState(),
-            inVisibleList: false, inAllList: false, isOrderedIn: true, alpha: 1, visibleSpaceIds: []))
+            membership: .missing, isOrderedIn: true, alpha: 1, visibleSpaceIds: []))
     }
 }

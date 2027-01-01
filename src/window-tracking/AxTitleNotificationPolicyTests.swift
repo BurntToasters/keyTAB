@@ -50,24 +50,30 @@ class AxTitleNotificationPolicyTests: XCTestCase {
 
     /// an element that would not say what it is proves nothing, so it is refused
     func testUnknownRoleIsIgnored() {
-        XCTAssertEqual(AxTitleNotificationPolicy.verdict(role: nil, title: "Untitled"), .ignoreNotTheWindow)
+        XCTAssertEqual(AxTitleNotificationPolicy.verdict(role: nil, title: "Untitled"), .ignoreUnknownRole)
     }
 
     // MARK: - C. Whether a push replaces the per-show title read
 
     /// the app pushes and the window has an AX title: its renames arrive on their own
     func testPushCoversAWindowWithAnAxTitle() {
-        XCTAssertTrue(AxTitleNotificationPolicy.pushCoversTitle(appDeliversTitles: true, axTitleIsEmpty: false))
+        XCTAssertTrue(coveredByPush(true, empty: false))
     }
 
     /// the AltTab #6089 shape: a Chrome web app subscribes fine, but its window's AX title is empty, so nothing is
     /// ever pushed for it and only the read keeps its WindowServer title current
     func testPushDoesNotCoverAWindowWithoutAnAxTitle() {
-        XCTAssertFalse(AxTitleNotificationPolicy.pushCoversTitle(appDeliversTitles: true, axTitleIsEmpty: true))
+        XCTAssertFalse(coveredByPush(true, empty: true))
     }
 
     /// an app that does not push leaves every title to the read
     func testNoPushCoversNothing() {
-        XCTAssertFalse(AxTitleNotificationPolicy.pushCoversTitle(appDeliversTitles: false, axTitleIsEmpty: false))
+        XCTAssertFalse(coveredByPush(false, empty: false))
     }
+}
+
+private func coveredByPush(_ delivers: Bool, empty: Bool) -> Bool {
+    var evidence = WindowTitleEvidence()
+    _ = evidence.record(.present(empty ? "" : "Title"))
+    return evidence.coveredByPush(delivers)
 }

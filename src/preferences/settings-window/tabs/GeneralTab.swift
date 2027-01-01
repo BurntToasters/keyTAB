@@ -2,37 +2,27 @@ import Cocoa
 import Sparkle
 import UniformTypeIdentifiers
 
-class GeneralTab {
-    static var menubarIconDropdown: NSPopUpButton?
-    static var menuIconShownToggle: Switch?
-    static var updatesPolicyDropdown: NSPopUpButton?
-    static var policyLock = false
+final class GeneralTab {
+    private struct Controls {
+        let icon: NSPopUpButton
+        let showIcon: Switch
+        let updates: NSPopUpButton
+    }
+
+    private static var controls: Controls?
 
     static func initTab() -> NSView {
         let startAtLogin = TableGroupView.Row(leftTitle: NSLocalizedString("Start at login", comment: ""),
             rightViews: [LabelAndControl.makeSwitch("startAtLogin")])
-        menubarIconDropdown = LabelAndControl.makeDropdown("menubarIcon", MenubarIconPreference.allCases)
-        menuIconShownToggle = LabelAndControl.makeSwitch("menubarIconShown")
+        let icon = makeMenubarIconDropdown()
+        let showIcon = LabelAndControl.makeSwitch("menubarIconShown")
         let menubarIcon = TableGroupView.Row(leftTitle: NSLocalizedString("Menubar icon", comment: ""),
-            rightViews: [
-                menubarIconDropdown!,
-                menuIconShownToggle!,
-            ])
+            rightViews: [icon, showIcon])
         let language = TableGroupView.Row(leftTitle: NSLocalizedString("Language", comment: ""),
             rightViews: [LabelAndControl.makeDropdown("language", LanguagePreference.allCases, extraAction: setLanguageCallback)])
-        updatesPolicyDropdown = LabelAndControl.makeDropdown("updatePolicy", UpdatePolicyPreference.allCases)
+        let updates = LabelAndControl.makeDropdown("updatePolicy", UpdatePolicyPreference.allCases)
         let checkForUpdates = NSButton(title: NSLocalizedString("Check for updates now…", comment: ""), target: nil, action: nil)
         checkForUpdates.onAction = { control in checkForUpdatesNow(control) }
-        for i in 0..<MenubarIconPreference.allCases.count {
-            let image = NSImage.initCopy("menubar-\(i)")
-            image.isTemplate = MenubarIconPreference.allCases[i].isTemplate
-            image.size = NSSize(width: 22, height: 22)
-            menubarIconDropdown!.item(at: i)!.image = image
-        }
-        let cell = menubarIconDropdown!.cell! as! NSPopUpButtonCell
-        cell.bezelStyle = .regularSquare
-        cell.arrowPosition = .arrowAtBottom
-        cell.imagePosition = .imageOnly
         let captureWindowsInBackground = TableGroupView.Row(leftTitle: NSLocalizedString("Capture windows in the background", comment: ""),
             subTitle: NSLocalizedString("When disabled, avoids the macOS purple screen-recording indicator, and avoids flickers when playing DRM video. Thumbnails will be less up-to-date.", comment: ""),
             rightViews: [LabelAndControl.makeSwitch("captureWindowsInBackground")])
@@ -44,7 +34,7 @@ class GeneralTab {
         table.addRow(language)
         table.addNewTable()
         table.addRow(leftViews: [TableGroupView.makeText(NSLocalizedString("Updates policy", comment: ""))],
-            rightViews: [updatesPolicyDropdown!],
+            rightViews: [updates],
             secondaryViews: [checkForUpdates],
             secondaryViewsAlignment: .right,
             secondaryViewsTopGap: 8)
@@ -57,20 +47,43 @@ class GeneralTab {
         resetButton.hasDestructiveAction = true
         resetButton.onAction = { _ in resetPreferences() }
         let tools = StackView([exportButton, importButton, resetButton], .horizontal)
-        let view = TableGroupSetView(originalViews: [table, tools], padding: 0, bottomPadding: 0)
-        return view
+        controls = Controls(icon: icon, showIcon: showIcon, updates: updates)
+        return TableGroupSetView(originalViews: [table, tools], padding: 0, bottomPadding: 0)
     }
 
-    static func cleanup() {
-        menubarIconDropdown = nil
-        menuIconShownToggle = nil
-        updatesPolicyDropdown = nil
+    private static func makeMenubarIconDropdown() -> NSPopUpButton {
+        let dropdown = PopupButtonLikeSystemSettings()
+        dropdown.identifier = NSUserInterfaceItemIdentifier("menubarIcon")
+        for icon in MenubarIconPreference.displayOrder {
+            dropdown.addItem(withTitle: icon.localizedString)
+            guard let item = dropdown.lastItem else { continue }
+            item.tag = icon.rawValue
+            item.image = icon.image()
+        }
+        if let cell = dropdown.cell as? NSPopUpButtonCell {
+            cell.bezelStyle = .regularSquare
+            cell.arrowPosition = .arrowAtBottom
+            cell.imagePosition = .imageOnly
+        }
+        dropdown.selectItem(withTag: Preferences.menubarIcon.rawValue)
+        dropdown.onAction = { control in
+            guard let item = (control as? NSPopUpButton)?.selectedItem,
+                  let icon = MenubarIconPreference(rawValue: item.tag), icon != Preferences.menubarIcon else { return }
+            Preferences.set("menubarIcon", String(icon.rawValue))
+        }
+        SettingsSearchIndex.registerTarget(for: dropdown, SettingsWindow.highlightTarget(dropdown))
+        return dropdown
     }
+
+    static func cleanup() { controls = nil }
 
     static func refreshControlsFromPreferences() {
-        menubarIconDropdown?.selectItem(at: CachedUserDefaults.intFromMacroPref("menubarIcon", MenubarIconPreference.allCases))
-        menubarIconDropdown?.isEnabled = Preferences.menubarIconShown
-        updatesPolicyDropdown?.selectItem(at: CachedUserDefaults.intFromMacroPref("updatePolicy", UpdatePolicyPreference.allCases))
+        guard let controls else { return }
+        let visible = Preferences.menubarIconShown
+        controls.icon.selectItem(withTag: Preferences.menubarIcon.rawValue)
+        controls.icon.isEnabled = visible
+        controls.showIcon.setSilently(visible ? .on : .off)
+        controls.updates.selectItem(at: Preferences.updatePolicy.index)
     }
 
     @objc static func resetPreferences() {
@@ -100,7 +113,7 @@ class GeneralTab {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(App.bundleIdentifier).plist"
         panel.allowedContentTypes = [.propertyList]
-        presentPanel(panel) { NSDictionary(dictionary: Preferences.all).write(to: $0, atomically: true) }
+        presentPanel(panel) { NSDictionary(dictionary: Preferences.store.exportSettings).write(to: $0, atomically: true) }
     }
 
     private static func importSettings() {
@@ -111,17 +124,13 @@ class GeneralTab {
     }
 
     private static func importSettings(from url: URL) {
-        guard let dict = NSDictionary(contentsOf: url) as? [String: Any] else {
+        guard let dict = NSDictionary(contentsOf: url) as? [String: Any], Preferences.importSettings(dict) else {
             let alert = NSAlert()
             alert.alertStyle = .critical
             alert.messageText = NSLocalizedString("Failed to import settings", comment: "")
             alert.present(attachedTo: SettingsWindow.shared) { _ in }
             return
         }
-        let filtered = dict.filter { Preferences.ownedKeys.contains($0.key) }
-        UserDefaults.standard.setPersistentDomain(filtered, forName: App.bundleIdentifier)
-        CachedUserDefaults.cache.withLock { $0.removeAll() }
-        Preferences.invalidateAllCache()
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = NSLocalizedString("Settings imported", comment: "")
@@ -134,8 +143,7 @@ class GeneralTab {
         }
     }
 
-    /// Attached to Settings when it is on screen, like this tab's alerts. The choice is handled on the next turn,
-    /// once the panel has left, so an alert that follows can take its place as the sheet.
+    // AppKit needs a run-loop turn to detach the panel before another sheet can attach.
     private static func presentPanel(_ panel: NSSavePanel, _ onChoice: @escaping (URL) -> Void) {
         let handle = { (response: NSApplication.ModalResponse) in
             guard response == .OK, let url = panel.url else { return }

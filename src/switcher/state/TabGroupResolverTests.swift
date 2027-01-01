@@ -20,6 +20,13 @@ final class TabGroupResolverTests: XCTestCase {
 
     // MARK: - A. geometryGroups
 
+    func testHeldWindowLeavingFullscreenCannotBecomeAnotherWindowsTab() {
+        let visible = tw(wid: 882, position: CGPoint(x: 180, y: 180), spaceIds: [1], isOrderedIn: true)
+        var moving = tw(wid: 881, position: CGPoint(x: 140, y: 220), spaceIds: [38, 1], isFullscreen: true)
+        moving.isHeld = true
+        XCTAssertEqual(TabGroupResolver.geometryGroups([visible, moving]), [])
+    }
+
     func testConfirmedVisiblePlusSpacelessIsAGroup() {
         // an AX-confirmed group (visible carries its `tabbedSiblingWids`) whose tab switch left a sibling
         // Space-less: geometry re-links it. This is the "pop-in" case geometry exists to catch.
@@ -282,7 +289,7 @@ final class TabGroupResolverTests: XCTestCase {
         let sibling = tw(wid: 2, spaceIds: [], title: "keytab")
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["git", "keytab"],
             sameAppWindows: [active, sibling])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1, 2], matchedWids: [2], untrackedTitles: [], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [2], untrackedTitles: [], toUntabWids: []))
     }
 
     func testDuplicateTitleRemovedOnce() {
@@ -290,7 +297,7 @@ final class TabGroupResolverTests: XCTestCase {
         let other = tw(wid: 2, spaceIds: [], title: "git")
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["git", "git"],
             sameAppWindows: [active, other])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1, 2], matchedWids: [2], untrackedTitles: [], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [2], untrackedTitles: [], toUntabWids: []))
     }
 
     func testOnScreenWindowNeverClaimedAsTab() {
@@ -301,7 +308,7 @@ final class TabGroupResolverTests: XCTestCase {
         let newWindow = tw(wid: 2, position: CGPoint(x: 128, y: 128), spaceIds: [1], title: "keytab")
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["keytab", "keytab"],
             sameAppWindows: [active, newWindow])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: ["keytab"], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: ["keytab"], toUntabWids: []))
     }
 
     func testFullscreenWindowIsNeverClaimedAsAWindowedGroupsTab() {
@@ -315,14 +322,14 @@ final class TabGroupResolverTests: XCTestCase {
             isFullscreen: true)
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["keytab", "keytab"],
             sameAppWindows: [active, fullscreen])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: ["keytab"], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: ["keytab"], toUntabWids: []))
     }
 
     func testUntrackedTitleReported() {
         let active = tw(wid: 1, title: "git")
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["git", "keytab"],
             sameAppWindows: [active])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: ["keytab"], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: ["keytab"], toUntabWids: []))
     }
 
     func testStillTabbedSiblingKeptDespiteNoTitle() {
@@ -332,7 +339,7 @@ final class TabGroupResolverTests: XCTestCase {
         let sibling = tw(wid: 2, title: "old", isTabbed: true, tabbedSiblingWids: [1, 2])
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["git"],
             sameAppWindows: [active, sibling])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1, 2], matchedWids: [2], untrackedTitles: [], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [2], untrackedTitles: [], toUntabWids: []))
     }
 
     func testDuplicateTitlePrefersTheExistingGroupRepresentative() {
@@ -353,7 +360,7 @@ final class TabGroupResolverTests: XCTestCase {
         let departed = tw(wid: 2, title: "old", isTabbed: false, tabbedSiblingWids: [1, 2])
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["git"],
             sameAppWindows: [active, departed])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: [], toUntabWids: [2]))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: [], toUntabWids: [2]))
     }
 
     func testOtherGroupTabsNotUntabbed() {
@@ -363,7 +370,7 @@ final class TabGroupResolverTests: XCTestCase {
         let otherGroupTab = tw(wid: 9, title: "x", isTabbed: true, tabbedSiblingWids: [8, 9])
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["git"],
             sameAppWindows: [active, otherGroupTab])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: [], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: [], toUntabWids: []))
     }
 
     func testNonTabbedUnmatchedNotUntabbed() {
@@ -371,7 +378,7 @@ final class TabGroupResolverTests: XCTestCase {
         let other = tw(wid: 2, title: "other")
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["git"],
             sameAppWindows: [active, other])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: [], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: [], toUntabWids: []))
     }
 
     func testFarPositionNotMatched() {
@@ -379,7 +386,7 @@ final class TabGroupResolverTests: XCTestCase {
         let far = tw(wid: 2, position: CGPoint(x: 900, y: 900), spaceIds: [], title: "keytab")
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["git", "keytab"],
             sameAppWindows: [active, far])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: ["keytab"], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: ["keytab"], toUntabWids: []))
     }
 
     func testZeroSizedMergeUsesTheExactTabCountAcrossFrozenFrames() {
@@ -452,7 +459,7 @@ final class TabGroupResolverTests: XCTestCase {
         let oldActive = tw(wid: 2, spaceIds: [1], title: "~")  // still on-Space (stale), same size/pos
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["~", "~"],
             sameAppWindows: [active, oldActive], activeIsNewlyDiscovered: true)
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1, 2], matchedWids: [2], untrackedTitles: [], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [2], untrackedTitles: [], toUntabWids: []))
     }
 
     func testNewlyDiscoveredActiveKeepsTheInheritedPresentableRepresentative() {
@@ -476,7 +483,7 @@ final class TabGroupResolverTests: XCTestCase {
         let separate = tw(wid: 2, size: CGSize(width: 400, height: 300), spaceIds: [1], title: "~")
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["~", "~"],
             sameAppWindows: [active, separate], activeIsNewlyDiscovered: true)
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: ["~"], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: ["~"], toUntabWids: []))
     }
 
     func testNewlyDiscoveredStillTitleGatedAcrossGroups() {
@@ -486,7 +493,7 @@ final class TabGroupResolverTests: XCTestCase {
         let otherGroup = tw(wid: 9, spaceIds: [1], title: "B1")  // same size, on-Space, different group's title
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["A1", "A2"],
             sameAppWindows: [active, otherGroup], activeIsNewlyDiscovered: true)
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: ["A1"], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: ["A1"], toUntabWids: []))
     }
 
     func testNotNewlyDiscoveredKeepsOnScreenProtection() {
@@ -497,7 +504,7 @@ final class TabGroupResolverTests: XCTestCase {
         let onScreen = tw(wid: 2, spaceIds: [1], title: "~")
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["~", "~"],
             sameAppWindows: [active, onScreen], activeIsNewlyDiscovered: false)
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1], matchedWids: [], untrackedTitles: ["~"], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [], untrackedTitles: ["~"], toUntabWids: []))
     }
 
     func testHeldWindowIsClaimableDespiteHoldingASpace() {
@@ -560,7 +567,7 @@ final class TabGroupResolverTests: XCTestCase {
         let stale = tw(wid: 2, title: "B1", isTabbed: true, tabbedSiblingWids: [1, 2])
         let m = TabGroupResolver.matchSiblings(active: active, axTitles: ["A", "B2"],
             sameAppWindows: [active, stale])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [1, 2], matchedWids: [2], untrackedTitles: [], toUntabWids: []))
+        XCTAssertEqual(m, SiblingMatch(activeWid: 1, matchedWids: [2], untrackedTitles: [], toUntabWids: []))
     }
 
     // MARK: - B2. matchSiblings — the group token
@@ -697,6 +704,21 @@ final class TabGroupResolverTests: XCTestCase {
         let n = TabGroupResolver.matchSiblings(active: active, axTitles: ["~", "vim"],
             sameAppWindows: [active, twin, named] + tabs)
         XCTAssertEqual(n.matchedWids, [140])
+    }
+
+    func testTabSwitchDoesNotClaimAnotherVisibleWindowThroughAnOldLinkOrDuplicateTitle() {
+        let links: [CGWindowID] = [161, 162, 166]
+        let active = tw(wid: 161, position: CGPoint(x: 80, y: 600), title: "Recents", tabbedSiblingWids: links,
+                        isOrderedIn: true, tabCount: 3, tabGroupToken: 404)
+        let other = tw(wid: 166, position: CGPoint(x: 80, y: 80), title: "Recents", isTabbed: true,
+                       tabbedSiblingWids: links, isOrderedIn: true, tabCount: 3, tabGroupToken: 428)
+        let outgoing = tw(wid: 163, position: active.position, spaceIds: [], title: "Recents", tabGroupToken: 404)
+        for isNew in [false, true] {
+            let result = TabGroupResolver.matchSiblings(active: active, axTitles: Array(repeating: "Recents", count: 3),
+                sameAppWindows: [active, other, outgoing], activeIsNewlyDiscovered: isNew)
+            XCTAssertEqual(result.matchedWids, [163])
+            XCTAssertEqual(result.toUntabWids, [166])
+        }
     }
 
     func testStabilityDoesNotKeepMembersReadInAnotherTabGroup() {
@@ -873,7 +895,7 @@ final class TabGroupResolverTests: XCTestCase {
         let joiner = tw(wid: 1, spaceIds: [1])                       // torn out, dropped at the parent's frame
         let prevRep = tw(wid: 2, spaceIds: [1])                      // never left: no 1326 ever paired with it
         XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep,
-                                                       pairingWindowElapsed: true), true)
+                                                       pairingWindowElapsed: true), .detached)
     }
 
     /// The other leg, and the one that makes the first safe: a join that DID replace the previous
@@ -882,7 +904,7 @@ final class TabGroupResolverTests: XCTestCase {
         var joiner = tw(wid: 1, size: nil, position: nil, spaceIds: [1])   // frame not known yet
         joiner.replacedWid = 2
         let prevRep = tw(wid: 2, spaceIds: [])
-        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), false)
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), .keepGrouped)
     }
 
     /// ...and a join that replaced SOMEONE ELSE still means this tab left the group it is being judged
@@ -891,7 +913,7 @@ final class TabGroupResolverTests: XCTestCase {
         var joiner = tw(wid: 1, spaceIds: [1])
         joiner.replacedWid = 9
         let prevRep = tw(wid: 2, spaceIds: [])
-        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), true)
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), .detached)
     }
 
     /// Three Finder tabs all titled "Recents": the group was formed from titles before the visible tab was
@@ -903,7 +925,7 @@ final class TabGroupResolverTests: XCTestCase {
         joiner.replacedWid = 69
         let prevRep = tw(wid: 68, size: CGSize(width: 920, height: 436), position: CGPoint(x: 180, y: 101), spaceIds: [])
         XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep,
-                                                       groupMembers: [67, 68, 69]), false)
+                                                       groupMembers: [67, 68, 69]), .keepGrouped)
     }
 
     // MARK: - dragOutVerdict
@@ -911,27 +933,27 @@ final class TabGroupResolverTests: XCTestCase {
     func testJoinerAtThePreviousRepresentativesFrameIsATabSwitch() {
         let joiner = tw(wid: 1, spaceIds: [1])
         let prevRep = tw(wid: 2, spaceIds: [], isTabbed: true, tabbedSiblingWids: [1, 2])
-        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), false)
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), .keepGrouped)
     }
 
     func testJoinerSettledAtAnotherFrameIsADragOut() {
         let joiner = tw(wid: 1, position: CGPoint(x: 500, y: 500), spaceIds: [1])
         let prevRep = tw(wid: 2, spaceIds: [], isTabbed: true, tabbedSiblingWids: [1, 2])
-        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), true)
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), .detached)
     }
 
     func testUnsettledJoinerFrameIsUndecided() {
         // A new window is 0×0 for a beat — no verdict until it can be judged; the caller re-checks.
         let joiner = tw(wid: 1, size: .zero, spaceIds: [1])
         let prevRep = tw(wid: 2, spaceIds: [], isTabbed: true, tabbedSiblingWids: [1, 2])
-        XCTAssertNil(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep))
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), .retry)
     }
 
     func testFullscreenJoinIsNeverADragOutHere() {
         // Frames are unreliable in fullscreen; the fullscreen Space rule (`membersThatLeftGroup`) owns those.
         let joiner = tw(wid: 1, position: CGPoint(x: 500, y: 500), spaceIds: [1], isFullscreen: true)
         let prevRep = tw(wid: 2, spaceIds: [], isTabbed: true, tabbedSiblingWids: [1, 2])
-        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), false)
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), .keepGrouped)
     }
 
     func testRepresentativePrefersTheMostRecentlyFocusedOnScreenMember() {

@@ -2,8 +2,8 @@ import XCTest
 
 final class PermissionStartupTests: XCTestCase {
     private struct Permissions: CustomStringConvertible {
-        var accessibility: PermissionStatus
-        var recording: PermissionStatus
+        var accessibility: AccessibilityStatus
+        var recording: RecordingStatus
         var complete: Bool { accessibility == .granted && recording != .notGranted }
         var description: String { "\(accessibility)/\(recording)" }
     }

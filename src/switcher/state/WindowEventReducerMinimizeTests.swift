@@ -13,24 +13,22 @@ final class WindowEventReducerMinimizeTests: XCTestCase {
     private func window(_ wid: CGWindowID, _ pid: pid_t, order: Int, isMinimized: Bool = false,
                         spaceIds: [UInt64] = [1], size: CGSize = CGSize(width: 1470, height: 923),
                         position: CGPoint = CGPoint(x: 0, y: 33)) -> TrackedWindow {
-        TrackedWindow(id: "wid-\(wid)", wid: wid, pid: pid, title: "w\(wid)",
+        TrackedWindow(key: .init(wid: wid, pid: pid), title: "w\(wid)",
             size: size, position: position,
-            spaceIds: spaceIds, spaceIndexes: [1], isOnAllSpaces: false, spaceIsBorrowed: false,
-            isFullscreen: false, isFullscreenMirrored: false, isMinimized: isMinimized, isMainWindow: false,
-            isWindowlessApp: false, cgsPhantomLatch: false, lastFocusOrder: order,
+            placement: SpacePlacement(spaceIds, indexById: Dictionary(uniqueKeysWithValues: zip(spaceIds, [1]))),
+            fullscreen: .init(observed: false), isMinimized: isMinimized, isMainWindow: false,
+            cgsPhantomLatch: false, lastFocusOrder: order,
             creationOrder: Int(wid), hasThumbnail: true)
     }
 
     /// The reporter's desktop: two Chrome windows and a Finder window on one Space, Chrome frontmost.
     private func state(_ windows: [TrackedWindow], frontmost: pid_t) -> TrackedWindowState {
         var s = TrackedWindowState()
-        s.windows = windows
-        s.apps[Self.chromePid] = TrackedApp(state: ApplicationState(pid: Self.chromePid,
-            bundleIdentifier: "com.google.Chrome", localizedName: "Google Chrome", isHidden: false),
-            isActive: frontmost == Self.chromePid)
-        s.apps[Self.finderPid] = TrackedApp(state: ApplicationState(pid: Self.finderPid,
-            bundleIdentifier: "com.apple.finder", localizedName: "Finder", isHidden: false),
-            isActive: frontmost == Self.finderPid)
+        s.windows = TrackedWindows(windows)
+        s.apps[Self.chromePid] = ApplicationState(pid: Self.chromePid,
+            bundleIdentifier: "com.google.Chrome", localizedName: "Google Chrome", isHidden: false)
+        s.apps[Self.finderPid] = ApplicationState(pid: Self.finderPid,
+            bundleIdentifier: "com.apple.finder", localizedName: "Finder", isHidden: false)
         s.frontmostPid = frontmost
         s.visibleSpaces = [1]
         s.currentSpaceId = 1

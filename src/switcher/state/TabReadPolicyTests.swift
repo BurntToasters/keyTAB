@@ -84,8 +84,8 @@ class TabReadPolicyTests: XCTestCase {
 
     private func candidate(_ wid: CGWindowID, _ capability: AppTabCapability = .neverSeenTabGroup,
                            changed: Bool = false, lastRead: UInt64? = 10) -> TabReadCandidate {
-        TabReadCandidate(wid: wid, capability: capability, appWindowsChangedSinceLastRead: changed,
-            lastReadGeneration: lastRead)
+        TabReadCandidate(wid: wid, capability: capability, version: changed ? 1 : 0,
+            last: lastRead.map { TabRead(generation: $0, windowSetVersion: 0) })
     }
 
     // MARK: - A. Always read (rules 1-3)

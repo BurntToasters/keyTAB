@@ -28,6 +28,9 @@
 /* No comment provided by engineer. */
 "Active screen" = "Active screen";
 
+/* Button in the application picker */
+"Add" = "Add";
+
 /* No comment provided by engineer. */
 "Add a pattern" = "Add a pattern";
 
@@ -129,6 +132,15 @@
 
 /* Onboarding popover; opens Settings on Appearance */
 "Choose a style" = "Choose a style";
+
+/* Permission guide: plus button, KeyTab */
+"Click %1$@ below the app list, then choose %2$@" = "Click %1$@ below the app list, then choose %2$@";
+
+/* Permission review: macOS acknowledgment button, final authorization button */
+"Click %1$@ in each section, then click %2$@" = "Click %1$@ in each section, then click %2$@";
+
+/* Permission guide; placeholder illustrates the Settings control */
+"Click %@" = "Click %@";
 
 /* Permissions window button */
 "Close" = "Close";
@@ -254,11 +266,11 @@
 /* No comment provided by engineer. */
 "Hide/Show app" = "Hide/Show app";
 
-/* Onboarding popover, above the key to keep down */
-"hold" = "hold";
-
 /* No comment provided by engineer. */
 "Hold" = "Hold";
+
+/* Onboarding popover, above the key to keep down */
+"hold" = "hold";
 
 /* LetsMove replacement alert */
 "I can move myself to the Applications folder if you'd like." = "I can move myself to the Applications folder if you'd like.";
@@ -287,13 +299,19 @@
 /* Startup recovery */
 "KeyTab couldn’t start." = "KeyTab couldn’t start.";
 
+/* Permission guide; placeholder is the Done button */
+"KeyTab doesn’t support app-specific access. Click %@" = "KeyTab doesn’t support app-specific access. Click %@";
+
 /* Onboarding popover */
 "KeyTab is ready" = "KeyTab is ready";
 
 /* Menubar callout. %@ is one or more feature names, e.g. Thumbnails */
 "KeyTab is running without Screen Recording permissions. %@ won’t show." = "KeyTab is running without Screen Recording permissions. %@ won’t show.";
 
-/* Menubar option */
+/* Permission guide */
+"KeyTab needs access to all apps to switch between their windows." = "KeyTab needs access to all apps to switch between their windows.";
+
+/* No comment provided by engineer. */
 "KeyTab on GitHub" = "KeyTab on GitHub";
 
 /* No comment provided by engineer. */
@@ -398,6 +416,9 @@
 /* No comment provided by engineer. */
 "Overridden in Shortcut:" = "Overridden in Shortcut:";
 
+/* macOS 27.3 permission choice */
+"Override System Protections" = "Override System Protections";
+
 /* LetsMove replacement alert */
 "Please drag KeyTab into the Applications folder manually." = "Please drag KeyTab into the Applications folder manually.";
 
@@ -457,6 +478,12 @@
 
 /* No comment provided by engineer. */
 "Search" = "Search";
+
+/* Permission guide: KeyTab, Add button */
+"Select %1$@ then click %2$@" = "Select %1$@ then click %2$@";
+
+/* Permission guide: KeyTab, minus button */
+"Select %1$@, then click %2$@ to remove its limited access" = "Select %1$@, then click %2$@ to remove its limited access";
 
 /* No comment provided by engineer. */
 "Select next window" = "Select next window";
@@ -568,6 +595,9 @@
 
 /* No comment provided by engineer. */
 "System" = "System";
+
+/* macOS 27.3 permission pane */
+"System & App Protection Override" = "System & App Protection Override";
 
 /* No comment provided by engineer. */
 "System Default" = "System Default";

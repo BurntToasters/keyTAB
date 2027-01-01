@@ -177,9 +177,10 @@ Several independent signals locate tabs, used at different times:
     spanned two real windows with B showing ZERO tiles. The "geometry never merges two groups" filter did not
     save it — A's active was the most recently focused, so that filter waived itself as a sanctioned takeover,
     an exception written for members that SHARE a frame and worth nothing across positions.
-  The waiver stays true of the group it formed, so it doesn't withdraw itself and re-split on the next pass. It
-  is position-only: SIZE is what a merge leaves intact, so a differently-sized window is not in the cluster at
-  all and no tab count pulls it in. Residual: merging a window that ALREADY had tabs leaves more members than
+  The waiver stays true of the group it formed, so it doesn't withdraw itself and re-split on the next pass.
+  It applies within a size cluster. For differently sized windows, the reducer can also use the clustered
+  Space departures of previously standalone windows when the new visible window's native tab count accounts
+  for every departure. Residual: merging a window that ALREADY had tabs leaves more members than
   the merged window has tabs (the absorbed group's own wids), so exactness refuses it and that shape keeps
   today's split behaviour.
 - **The merged active may initially be 0×0.** In that interval it cannot join the absorbed windows' size
@@ -346,6 +347,10 @@ and silence is not a verdict.
 
 ### A. geometryGroups
 
+A window moving out of fullscreen can join its ordinary Space before it leaves its fullscreen
+Space. While it belongs to both, another window of the same size cannot claim it as a tab,
+even if KeyTab is holding it visible. T-24 verifies that both windows remain individually selectable.
+
 - **testConfirmedVisiblePlusSpacelessIsAGroup** — same app + size, visible holds a Space and carries the
   group's `tabbedSiblingWids` (AX-confirmed), one sibling Space-less → grouped. The tab-switch re-link.
 - **testFullscreenVisibleGroupsWithoutAxConfirmation** — visible is fullscreen (no `tabbedSiblingWids`, since
@@ -459,6 +464,7 @@ and silence is not a verdict.
 
 ### B2. matchSiblings — the group token
 
+- **testTabSwitchDoesNotClaimAnotherVisibleWindowThroughAnOldLinkOrDuplicateTitle** — when two Finder windows have identically named tabs, selecting a tab in one keeps the other window available. A visible window that identifies a different tab bar cannot fill a title slot or be adopted through an earlier geometry link.
 - **testTokenClaimsSiblingNoTitleCanName** — AltTab #5785's shape (composed titles name nobody, the tab bar made the
   frames disagree): both windows named the same `AXTabGroup` element, so the sibling is matched anyway. One
   title is still reported untracked, and that is pre-existing accounting, not the token: when an app composes

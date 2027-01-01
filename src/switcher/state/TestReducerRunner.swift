@@ -104,10 +104,8 @@ final class TestReducerRunner {
             state.windows.append(window)
             checkInvariants(context: "track \(window.id)", checkConvergence: false)
         case .setAppActive(let pid, let isActive):
-            var app = state.apps[pid] ?? TrackedApp(state: ApplicationState(
-                pid: pid, bundleIdentifier: nil, localizedName: nil, isHidden: false))
-            app.isActive = isActive
-            state.apps[pid] = app
+            if isActive { state.frontmostPid = pid }
+            else if state.frontmostPid == pid { state.frontmostPid = nil }
         case .setFrontmost(let pid):
             state.frontmostPid = pid
         case .setMinimized(let wid, let isMinimized):
@@ -118,7 +116,7 @@ final class TestReducerRunner {
         case .thumbnailCaptured(let wid):
             if let i = state.windowIndex(wid) { state.windows[i].hasThumbnail = true }
         case .sortByMru:
-            state.windows.sort { $0.lastFocusOrder < $1.lastFocusOrder }
+            state.windows = TrackedWindows(state.windows.sorted { $0.lastFocusOrder < $1.lastFocusOrder })
             checkInvariants(context: "sortByMru", checkConvergence: false)
         case .input(let input):
             // What the shell stamps on every dispatch (`TrackedWindowState.now`): replayed, not read from a
@@ -174,9 +172,7 @@ final class TestReducerRunner {
         for j in state.windows.indices where state.windows[j].lastFocusOrder > order {
             state.windows[j].lastFocusOrder -= 1
         }
-        state.pendingFocusPromotion.removeValue(forKey: wid)
-        state.recentlyCreated.remove(wid)
-        state.pendingSpaceRemoval.removeValue(forKey: wid)
+        state.carried.retire(wid)
         state.held.remove(wid)
         for line in state.removeFromGroup(wid, reason: "windowRemoved") { trace.append("[\(stepIndex)] \(line)") }
     }
@@ -189,7 +185,7 @@ final class TestReducerRunner {
             if let i = pendingTimers.firstIndex(where: {
                 if case .scheduleHoldReleaseCheck(let w, _) = $0 { return w == wid } else { return false }
             }) { pendingTimers.remove(at: i) }
-        case .dragOutCheck(let wid, _, _):
+        case .dragOutCheck(let wid, _, _, _):
             if let i = pendingTimers.firstIndex(where: {
                 if case .scheduleDragOutCheck(let w, _, _) = $0 { return w == wid } else { return false }
             }) { pendingTimers.remove(at: i) }
@@ -351,9 +347,8 @@ final class TestReducerRunner {
         guard let focused = state.windows.first(where: { $0.lastFocusOrder == 0 }),
               !(focused.wid.map { widsInSpaceTransition.contains($0) } ?? false),
               let pid = state.frontmostPid, focused.pid == pid,
-              state.apps[pid]?.isActive == true,
               !focused.isWindowlessApp, !focused.isMinimized,
-              state.apps[pid]?.state.isHidden != true else { return }
+              state.apps[pid]?.isHidden != true else { return }
         if !isDisplayed(focused) {
             violation(context, "focused window \(focused.id) is hidden (isTabbed=\(state.isTabbed(focused)) isPhantom=\(state.isPhantom(focused)))")
         }
@@ -365,7 +360,7 @@ final class TestReducerRunner {
     /// race, `terminalNewTab*`) — and a rep swap with an in-flight drag-out or standalone-split verdict,
     /// where two members temporarily carry genuine on-screen evidence.
     private func checkRealOnSpaceWindowNeverClaimed(_ context: String) {
-        guard state.recentlyCreated.isEmpty else { return }
+        guard state.carried.recentlyCreated.isEmpty else { return }
         for w in state.windows where state.isTabbed(w) {
             guard let wid = w.wid else { continue }
             if pendingTimers.contains(where: {
@@ -387,7 +382,7 @@ final class TestReducerRunner {
     private func checkSpacelessUngroupedHidden(_ context: String) {
         for w in state.windows {
             guard let wid = w.wid, w.spaceIds.isEmpty, !w.isWindowlessApp, !w.isMinimized,
-                  state.apps[w.pid]?.state.isHidden != true,
+                  state.apps[w.pid]?.isHidden != true,
                   state.groups.groupId(of: wid) == nil, !state.held.contains(wid) else { continue }
             if !state.isPhantom(w) {
                 violation(context, "Space-less ungrouped window \(w.id) is not hidden")
@@ -406,5 +401,62 @@ final class TestReducerRunner {
                 violation(context, "group g\(gid) representative is #\(actual), focus says #\(expected)")
             }
         }
+    }
+}
+
+extension TrackedWindows {
+    mutating func append(_ window: TrackedWindow) { self = Self(Array(self) + [window]) }
+    mutating func insert(_ window: TrackedWindow, at index: Int) {
+        var rows = Array(self)
+        rows.insert(window, at: index)
+        self = Self(rows)
+    }
+
+    mutating func remove(at index: Int) {
+        var rows = Array(self)
+        rows.remove(at: index)
+        self = Self(rows)
+    }
+}
+
+extension TabGroupsTable {
+    var membersByGroup: [Int: [CGWindowID]] { records.mapValues { $0.members } }
+    var representativeByGroup: [Int: CGWindowID] { records.mapValues { $0.representative } }
+}
+
+extension TrackedWindow {
+    var isFullscreenMirrored: Bool { fullscreen == .mirrored }
+}
+
+extension ReducerInput {
+    static func spacesSynced(windowToSpaces: [CGWindowID: [UInt64]], queried: Set<CGWindowID>,
+                             answered: Set<CGWindowID>, placedByWindowServer: Set<CGWindowID>, topologyChanged: Bool) -> Self {
+        let readings = SpaceReadings(windowToSpaces, tracked: queried,
+                                     read: { answered.contains($0) ? windowToSpaces[$0] ?? [] : nil },
+                                     placed: { _ in placedByWindowServer })
+        return .spacesSynced(readings, topologyChanged: topologyChanged)
+    }
+
+    static func discoveryLanded(wid: CGWindowID, accepted: Bool, newlyTracked: Bool, adoptedAsInactiveTab: Bool,
+                                spaceMembership: SpaceMembershipObservation, isOrderedIn: Bool, tabGroup: TabGroupObservation) -> Self {
+        let presence: WindowDiscovery.Presence = adoptedAsInactiveTab ? .inactiveTab : .init(orderedIn: isOrderedIn, spaces: spaceMembership)
+        return .discoveryLanded(wid: wid, accepted ? .admitted(newlyTracked ? .inserted : .existing, presence, tabGroup) : .rejected)
+    }
+
+    static func discoveryLanded(wid: CGWindowID, accepted: Bool, newlyTracked: Bool,
+                                adoptedAsInactiveTab: Bool, queriedSpaceIds: [UInt64], isOrderedIn: Bool,
+                                tabTitles: [String]?, tabGroupToken: TabGroupToken?) -> Self {
+        let tabs = tabTitles.map { TabGroupObservation.group(titles: $0, token: tabGroupToken) } ?? .unknown
+        return .discoveryLanded(wid: wid, accepted: accepted, newlyTracked: newlyTracked,
+            adoptedAsInactiveTab: adoptedAsInactiveTab, spaceMembership: .known(queriedSpaceIds),
+            isOrderedIn: isOrderedIn, tabGroup: tabs)
+    }
+
+    // periphery:ignore - fixture-compatibility overload
+    static func titleAndTabsRead(wid: CGWindowID, tabTitles: [String]?, tabGroupToken: TabGroupToken?,
+                                 reconcileTabs: Bool, changedSoFar: Bool) -> Self {
+        let tabs = tabTitles.map { TabGroupObservation.group(titles: $0, token: tabGroupToken) } ?? .unknown
+        return .titleAndTabsRead(wid: wid, tabGroup: tabs, reconcileTabs: reconcileTabs,
+            changedSoFar: changedSoFar)
     }
 }

@@ -27,7 +27,7 @@ final class TrackedWindowStateFieldsTests: XCTestCase {
     /// Rebuilt from the live model by `snapshot()`. If you add one here, add the matching line to BOTH
     /// `snapshot()` and `apply()` — a projection is only as good as the two sides that copy it.
     private static let projections: Set<String> = [
-        "windows", "apps", "groups", "held", "recentlyCreated", "pendingSpaceRemoval", "pendingFocusPromotion",
+        "windows", "apps", "groups", "held",
         "visibleSpaces", "currentSpaceId", "spaceIndexById", "frontmostPid",
     ]
 
@@ -62,7 +62,7 @@ final class TrackedWindowStateFieldsTests: XCTestCase {
     func testCarriedRoundTripsAsAValue() {
         var carried = TrackedWindowState.Carried()
         carried.offScreen = [1, 2, 3]
-        carried.pendingHandoverEdge[7] = .init(partnerWid: 8, pendingSideJoined: true)
+        carried.pendingHandoverEdge[7] = .joined(after: 8)
         var copy = carried
         copy.offScreen.insert(4)
         copy.pendingHandoverEdge.removeAll()

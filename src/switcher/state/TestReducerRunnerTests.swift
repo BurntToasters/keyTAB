@@ -11,18 +11,18 @@ final class TestReducerRunnerTests: XCTestCase {
                         position: CGPoint? = CGPoint(x: 683, y: 101),
                         spaceIds: [UInt64] = [], spaceIsBorrowed: Bool = false,
                         lastFocusOrder: Int = 0) -> TrackedWindow {
-        TrackedWindow(id: "wid-\(wid)", wid: wid, pid: pid, title: title, size: size, position: position,
-            spaceIds: spaceIds, spaceIndexes: [], isOnAllSpaces: false, spaceIsBorrowed: spaceIsBorrowed,
-            isFullscreen: false, isFullscreenMirrored: false, isMinimized: false, isMainWindow: false,
-            isWindowlessApp: false, cgsPhantomLatch: false, lastFocusOrder: lastFocusOrder,
+        TrackedWindow(key: .init(wid: wid, pid: pid), title: title, size: size, position: position,
+            placement: spaceIsBorrowed ? SpacePlacement(spaceIds).borrowed : SpacePlacement(spaceIds),
+            fullscreen: .init(observed: false), isMinimized: false, isMainWindow: false,
+            cgsPhantomLatch: false, lastFocusOrder: lastFocusOrder,
             creationOrder: Int(wid), hasThumbnail: true)
     }
 
     private func state(windows: [TrackedWindow], frontmostPid: pid_t? = 500) -> TrackedWindowState {
         var s = TrackedWindowState()
-        s.windows = windows
-        s.apps[500] = TrackedApp(state: ApplicationState(pid: 500, bundleIdentifier: "com.apple.Terminal",
-            localizedName: "Terminal", isHidden: false), isActive: true)
+        s.windows = TrackedWindows(windows)
+        s.apps[500] = ApplicationState(pid: 500, bundleIdentifier: "com.apple.Terminal",
+            localizedName: "Terminal", isHidden: false)
         s.visibleSpaces = [3]
         s.currentSpaceId = 3
         s.spaceIndexById = [3: 1]
@@ -147,8 +147,8 @@ final class TestReducerRunnerTests: XCTestCase {
     /// backgrounding).
     func testMintedTabThatGoesFullscreenBeforeDiscoveryKeepsItsSpace() {
         var s = TrackedWindowState()
-        s.apps[1] = TrackedApp(state: ApplicationState(pid: 1, bundleIdentifier: "com.apple.finder",
-            localizedName: "Finder", isHidden: false), isActive: true)
+        s.apps[1] = ApplicationState(pid: 1, bundleIdentifier: "com.apple.finder",
+            localizedName: "Finder", isHidden: false)
         s.visibleSpaces = [100]
         s.currentSpaceId = 100
         s.spaceIndexById = [1: 1, 100: 2]
@@ -161,10 +161,9 @@ final class TestReducerRunnerTests: XCTestCase {
             .input(.spaceMembershipChanged(wid: 5, spaceId: 100, added: true, now: 100.1, inSpaceTransition: false)),
             .input(.spaceMembershipChanged(wid: 5, spaceId: 1, added: false, now: 100.2, inSpaceTransition: false)),
             // discovery finally lands, and CGS agrees it is on the fullscreen Space
-            .track(TrackedWindow(id: "wid-5", wid: 5, pid: 1, title: "keytab",
-                size: CGSize(width: 1440, height: 900), position: .zero, spaceIds: [100], spaceIndexes: [],
-                isOnAllSpaces: false, spaceIsBorrowed: false, isFullscreen: true, isFullscreenMirrored: false,
-                isMinimized: false, isMainWindow: false, isWindowlessApp: false, cgsPhantomLatch: false,
+            .track(TrackedWindow(key: .init(wid: 5, pid: 1), title: "keytab",
+                size: CGSize(width: 1440, height: 900), position: .zero, placement: SpacePlacement([100]), fullscreen: .init(observed: true),
+                isMinimized: false, isMainWindow: false, cgsPhantomLatch: false,
                 lastLeftSpaceId: nil, lastFocusOrder: 0, creationOrder: 5, hasThumbnail: true)),
             .input(.discoveryLanded(wid: 5, accepted: true, newlyTracked: true, adoptedAsInactiveTab: false,
                                     queriedSpaceIds: [100], isOrderedIn: true, tabTitles: nil, tabGroupToken: nil)),
@@ -307,19 +306,18 @@ final class TestReducerRunnerTests: XCTestCase {
     func testFullscreenBurstKeepsTheHeldTileWhileAnotherFullscreenWindowExists() {
         let pid: pid_t = 779
         func fullscreenWindow(_ wid: CGWindowID, space: UInt64, focus: Int) -> TrackedWindow {
-            TrackedWindow(id: "wid-\(wid)", wid: wid, pid: pid, title: "keytab",
-                size: CGSize(width: 1440, height: 900), position: .zero, spaceIds: [space], spaceIndexes: [],
-                isOnAllSpaces: false, spaceIsBorrowed: false, isFullscreen: true, isFullscreenMirrored: false,
-                isMinimized: false, isMainWindow: false, isWindowlessApp: false, cgsPhantomLatch: false,
+            TrackedWindow(key: .init(wid: wid, pid: pid), title: "keytab",
+                size: CGSize(width: 1440, height: 900), position: .zero, placement: SpacePlacement([space]), fullscreen: .init(observed: true),
+                isMinimized: false, isMainWindow: false, cgsPhantomLatch: false,
                 lastLeftSpaceId: nil, lastFocusOrder: focus, creationOrder: Int(wid), hasThumbnail: true)
         }
         var s = TrackedWindowState()
-        s.windows = [
+        s.windows = TrackedWindows([
             fullscreenWindow(91409, space: 5335, focus: 0),   // the fullscreen window being burst into
             fullscreenWindow(75934, space: 4594, focus: 1),    // a SEPARATE fullscreen window, same frame
-        ]
-        s.apps[pid] = TrackedApp(state: ApplicationState(pid: pid, bundleIdentifier: "com.apple.finder",
-            localizedName: "Finder", isHidden: false), isActive: true)
+        ])
+        s.apps[pid] = ApplicationState(pid: pid, bundleIdentifier: "com.apple.finder",
+            localizedName: "Finder", isHidden: false)
         s.visibleSpaces = [5335]
         s.currentSpaceId = 5335
         s.spaceIndexById = [5335: 3, 4594: 2, 3628: 1]
@@ -347,8 +345,8 @@ final class TestReducerRunnerTests: XCTestCase {
     }
 
     private func finderApp(_ s: inout TrackedWindowState, pid: pid_t = 779) {
-        s.apps[pid] = TrackedApp(state: ApplicationState(pid: pid, bundleIdentifier: "com.apple.finder",
-            localizedName: "Finder", isHidden: false), isActive: true)
+        s.apps[pid] = ApplicationState(pid: pid, bundleIdentifier: "com.apple.finder",
+            localizedName: "Finder", isHidden: false)
         s.frontmostPid = pid
     }
 
@@ -356,7 +354,7 @@ final class TestReducerRunnerTests: XCTestCase {
         var state = TrackedWindowState()
         finderApp(&state)
         let size = CGSize(width: 700, height: 500)
-        state.windows = [win(20, size: size, spaceIds: [1], title: "Sounds")]
+        state.windows = TrackedWindows([win(20, size: size, spaceIds: [1], title: "Sounds")])
         let read = ReducerInput.titleAndTabsRead(wid: 20, tabTitles: ["Sounds", "Fonts", "Sounds"],
                                                   tabGroupToken: 42, reconcileTabs: true, changedSoFar: false)
         XCTAssertTrue(WindowEventReducer.reduce(&state, read).contains(.discoverInactiveTabs(requesterWid: 20)))
@@ -372,10 +370,10 @@ final class TestReducerRunnerTests: XCTestCase {
     private func win(_ wid: CGWindowID, size: CGSize, position: CGPoint = .zero, spaceIds: [UInt64],
                      borrowed: Bool = false, fullscreen: Bool = false, leftSpace: UInt64? = nil,
                      focus: Int = 0, title: String = "keytab") -> TrackedWindow {
-        TrackedWindow(id: "wid-\(wid)", wid: wid, pid: 779, title: title, size: size, position: position,
-            spaceIds: spaceIds, spaceIndexes: [], isOnAllSpaces: false, spaceIsBorrowed: borrowed,
-            isFullscreen: fullscreen, isFullscreenMirrored: false, isMinimized: false, isMainWindow: false,
-            isWindowlessApp: false, cgsPhantomLatch: false, lastLeftSpaceId: leftSpace, lastFocusOrder: focus,
+        TrackedWindow(key: .init(wid: wid, pid: 779), title: title, size: size, position: position,
+            placement: borrowed ? SpacePlacement(spaceIds).borrowed : SpacePlacement(spaceIds),
+            fullscreen: .init(observed: fullscreen), isMinimized: false, isMainWindow: false,
+            cgsPhantomLatch: false, lastLeftSpaceId: leftSpace, lastFocusOrder: focus,
             creationOrder: Int(wid), hasThumbnail: true)
     }
 
@@ -389,14 +387,14 @@ final class TestReducerRunnerTests: XCTestCase {
         var s = TrackedWindowState()
         finderApp(&s)
         let fs = CGSize(width: 1440, height: 900)
-        s.windows = [
+        s.windows = TrackedWindows([
             win(1, size: fs, spaceIds: [1], borrowed: true, fullscreen: true, focus: 1),   // stale pre-fullscreen borrow
             win(2, size: fs, spaceIds: [], fullscreen: true, leftSpace: 100, focus: 0),     // the rep, mid-swap
-        ]
+        ])
         s.visibleSpaces = [100]
         s.currentSpaceId = 100
         s.spaceIndexById = [1: 1, 100: 2]
-        s.windows[1].spaceIds = [100]        // the rep still holds its fullscreen Space; the 1326 is next
+        s.windows[1].placement = SpacePlacement([100])        // the rep still holds its fullscreen Space; the 1326 is next
         s.windows[1].lastLeftSpaceId = nil
         s.formGroup([2, 1], representative: 2, reason: "fixture")
         let harness = TestReducerRunner(initial: s)
@@ -414,10 +412,10 @@ final class TestReducerRunnerTests: XCTestCase {
     func testMintedTabPairingIgnoresARepresentativeLeavingAnotherSpace() {
         var s = TrackedWindowState()
         finderApp(&s)
-        s.windows = [
+        s.windows = TrackedWindows([
             win(10, size: CGSize(width: 900, height: 600), spaceIds: [1], focus: 0),          // windowed window
             win(11, size: CGSize(width: 900, height: 600), spaceIds: [1], borrowed: true, focus: 1),
-        ]
+        ])
         s.visibleSpaces = [1, 100]
         s.currentSpaceId = 100
         s.spaceIndexById = [1: 1, 100: 2]
@@ -455,11 +453,11 @@ final class TestReducerRunnerTests: XCTestCase {
         // of the fullscreen window, both focused MORE RECENTLY than the tab about to be discovered. (They're
         // ungrouped + Space-less here → phantom-hidden, the state right after their old active backgrounded;
         // the currently-focused window is a separate on-screen window, so neither hidden tab is the front.)
-        s.windows = [
+        s.windows = TrackedWindows([
             win(200, size: CGSize(width: 900, height: 600), spaceIds: [22], focus: 0),  // the current front
             win(39, size: fs, spaceIds: [], fullscreen: true, focus: 1),   // more recent than 134 → would wrongly win the tile
             win(141, size: fs, spaceIds: [], fullscreen: true, focus: 2),
-        ]
+        ])
         s.visibleSpaces = [22]
         s.currentSpaceId = 22
         s.spaceIndexById = [22: 1]
@@ -467,10 +465,10 @@ final class TestReducerRunnerTests: XCTestCase {
         // The AX scan discovers the switched-to "Movies" tab: tracked at the BACK of the MRU, on the
         // fullscreen Space, with NO preceding focus / create / Space-join event to have fronted it.
         harness.run([
-            .track(TrackedWindow(id: "wid-134", wid: 134, pid: 779, title: "Movies", size: fs, position: .zero,
-                spaceIds: [22], spaceIndexes: [], isOnAllSpaces: false, spaceIsBorrowed: false,
-                isFullscreen: true, isFullscreenMirrored: false, isMinimized: false, isMainWindow: false,
-                isWindowlessApp: false, cgsPhantomLatch: false, lastLeftSpaceId: nil, lastFocusOrder: 0,
+            .track(TrackedWindow(key: .init(wid: 134, pid: 779), title: "Movies", size: fs, position: .zero,
+                placement: SpacePlacement([22]),
+                fullscreen: .init(observed: true), isMinimized: false, isMainWindow: false,
+                cgsPhantomLatch: false, lastLeftSpaceId: nil, lastFocusOrder: 0,
                 creationOrder: 134, hasThumbnail: true)),
             .input(.discoveryLanded(wid: 134, accepted: true, newlyTracked: true, adoptedAsInactiveTab: false,
                                     queriedSpaceIds: [22], isOrderedIn: true, tabTitles: nil, tabGroupToken: nil)),
@@ -497,10 +495,10 @@ final class TestReducerRunnerTests: XCTestCase {
     func testTabsJoinOneGroupByTokenWhenTitlesAndFramesNameNobody() {
         var s = TrackedWindowState()
         finderApp(&s)
-        s.windows = [
+        s.windows = TrackedWindows([
             win(20, size: CGSize(width: 1017, height: 610), spaceIds: [1], focus: 0, title: "Downloads"),
             win(21, size: CGSize(width: 1017, height: 565), spaceIds: [], focus: 1, title: "Documents"),
-        ]
+        ])
         s.visibleSpaces = [1]
         s.currentSpaceId = 1
         s.spaceIndexById = [1: 1]
@@ -557,8 +555,8 @@ final class TestReducerRunnerTests: XCTestCase {
         detached.alpha = 0
         detached.tabGroupObservation = .standalone
         var s = state(windows: [parent, detached, browser, background])
-        s.apps[600] = TrackedApp(state: ApplicationState(pid: 600, bundleIdentifier: "com.brave.Browser",
-            localizedName: "Brave Browser", isHidden: false))
+        s.apps[600] = ApplicationState(pid: 600, bundleIdentifier: "com.brave.Browser",
+            localizedName: "Brave Browser", isHidden: false)
         s.formGroup([21, 22], representative: 22, reason: "fixture")
         s.groups.recordToken(42, for: 21)
         s.groups.recordToken(42, for: 22)
@@ -618,14 +616,56 @@ final class TestReducerRunnerTests: XCTestCase {
         harness.run([
             .input(.titleAndTabsRead(wid: 20, tabGroup: .standalone,
                                      reconcileTabs: true, changedSoFar: false)),
-            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, attempt: 0)),
-            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, attempt: 1)),
+            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, phase: .refreshFrames)),
+            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, phase: .confirmSeparation)),
         ])
         XCTAssertEqual(harness.violations, [], "convergence: \(harness.trace)")
         XCTAssertNil(harness.state.groups.groupId(of: 20), "the torn-out window needs its own tile")
         XCTAssertEqual(harness.state.groups.siblingWids(of: 21)?.sorted(), [21, 22])
         XCTAssertEqual(harness.state.window(20)?.tabCount, 0)
         XCTAssertTrue(harness.trace.contains { $0.contains("standalone split confirmed #20") })
+    }
+
+    private func returningTabAfterDetach() -> TrackedWindowState {
+        var s = activeTabTornIntoWindowState()
+        s.windows[s.windowIndex(20)!].tabGroupObservation = .standalone
+        s.windows[s.windowIndex(21)!].tabGroupObservation = .group(titles: ["Remaining", "Background"], token: 42)
+        _ = s.setGroupRepresentative(21, reason: "joinedSpace")
+        _ = s.noteFocus(21, at: 5)
+        s.now = 6
+        return s
+    }
+
+    func testReturningTabKeepsItsGroupWhenTheFormerRepresentativeWasDetached() {
+        var s = returningTabAfterDetach()
+        var stayedOnParent = s
+        _ = WindowEventReducer.reduce(&s, .dragOutCheck(wid: 21, previousRepWid: 20, attempt: 0, attendedWid: 20))
+        XCTAssertNil(s.groups.groupId(of: 20))
+        XCTAssertEqual(s.groups.siblingWids(of: 21)?.sorted(), [21, 22])
+        XCTAssertEqual(s.mruFrontWid, 20)
+        _ = WindowEventReducer.reduce(&stayedOnParent, .dragOutCheck(wid: 21, previousRepWid: 20, attempt: 0, attendedWid: 21))
+        XCTAssertEqual(stayedOnParent.mruFrontWid, 21)
+    }
+
+    func testDetachedTabKeepsFocusWhenGeometryAlreadyRegroupedItsSiblings() {
+        var s = returningTabAfterDetach()
+        s.formGroup([21, 22], representative: 21, reason: "geometry")
+        XCTAssertNil(s.groups.groupId(of: 20))
+        var stayedOnParent = s
+        var movedElsewhere = s
+        movedElsewhere.frontmostPid = nil
+        var differentSpace = s
+        differentSpace.windows[differentSpace.windowIndex(20)!].spaceMembershipObservation = .known([4])
+        let check = ReducerInput.dragOutCheck(wid: 21, previousRepWid: 20, attempt: 0, attendedWid: 20)
+        _ = WindowEventReducer.reduce(&s, check)
+        XCTAssertEqual(s.mruFrontWid, 20)
+        XCTAssertEqual(s.groups.siblingWids(of: 21)?.sorted(), [21, 22])
+        _ = WindowEventReducer.reduce(&stayedOnParent, .dragOutCheck(wid: 21, previousRepWid: 20, attempt: 0, attendedWid: 21))
+        XCTAssertEqual(stayedOnParent.mruFrontWid, 21)
+        _ = WindowEventReducer.reduce(&movedElsewhere, check)
+        XCTAssertEqual(movedElsewhere.mruFrontWid, 21)
+        _ = WindowEventReducer.reduce(&differentSpace, check)
+        XCTAssertEqual(differentSpace.mruFrontWid, 21)
     }
 
     /// The same tear-out, from the state a real one is actually in (captured live, T-06 2026-09-17). Two
@@ -639,14 +679,14 @@ final class TestReducerRunnerTests: XCTestCase {
         var initial = activeTabTornIntoWindowState()
         if let i = initial.windowIndex(20) {
             initial.windows[i].tabGroupObservation = .standalone
-            initial.windows[i].spaceIsBorrowed = true
+            initial.windows[i].placement = initial.windows[i].placement.borrowed
         }
         let harness = TestReducerRunner(initial: initial)
         harness.run([
             .input(.titleAndTabsRead(wid: 20, tabGroup: .standalone,
                                      reconcileTabs: true, changedSoFar: false)),
-            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, attempt: 0)),
-            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, attempt: 1)),
+            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, phase: .refreshFrames)),
+            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, phase: .confirmSeparation)),
         ])
         XCTAssertEqual(harness.violations, [], "convergence: \(harness.trace)")
         // The arming is the half the old gates suppressed, so it is asserted on its own: the two timer
@@ -679,11 +719,11 @@ final class TestReducerRunnerTests: XCTestCase {
         harness.run([
             .input(.titleAndTabsRead(wid: 20, tabGroup: .standalone,
                                      reconcileTabs: true, changedSoFar: false)),
-            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, attempt: 0)),
+            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, phase: .refreshFrames)),
             .input(.titleAndTabsRead(wid: 20,
                                      tabGroup: .group(titles: ["Escaped", "Remaining", "Background"], token: 42),
                                      reconcileTabs: true, changedSoFar: false)),
-            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, attempt: 1)),
+            .input(.standaloneTabCheck(wid: 20, siblingWid: 21, phase: .confirmSeparation)),
         ])
         XCTAssertEqual(harness.violations, [], "convergence: \(harness.trace)")
         XCTAssertEqual(harness.state.groups.siblingWids(of: 20)?.sorted(), [20, 21, 22])
@@ -695,10 +735,10 @@ final class TestReducerRunnerTests: XCTestCase {
         var s = TrackedWindowState()
         finderApp(&s)
         let sz = CGSize(width: 1017, height: 610)
-        s.windows = [
+        s.windows = TrackedWindows([
             win(20, size: sz, spaceIds: [1], focus: 0, title: "Downloads — -zsh — 140×35"),
             win(21, size: sz, spaceIds: [], focus: 1, title: "Documents — -zsh — 140×35"),
-        ]
+        ])
         s.visibleSpaces = [1]
         s.currentSpaceId = 1
         s.spaceIndexById = [1: 1]
@@ -719,15 +759,15 @@ final class TestReducerRunnerTests: XCTestCase {
         var s = TrackedWindowState()
         finderApp(&s)
         let windowed = CGSize(width: 900, height: 600)
-        s.windows = [
+        s.windows = TrackedWindows([
             win(20, size: windowed, spaceIds: [1], focus: 0),                                  // windowed active
             win(30, size: CGSize(width: 1440, height: 900), spaceIds: [100], fullscreen: true, focus: 1),
             win(21, size: windowed, spaceIds: [100], borrowed: true, fullscreen: true, focus: 2), // frozen tab of 30
-        ]
+        ])
         s.visibleSpaces = [1]
         s.currentSpaceId = 1
         s.spaceIndexById = [1: 1, 100: 2]
-        s.windows[2].isFullscreenMirrored = true      // its fullscreen flag is MIRRORED from 30, not its own
+        s.windows[2].fullscreen = .mirrored      // its fullscreen flag is MIRRORED from 30, not its own
         s.formGroup([30, 21], representative: 30, reason: "fixture")
         let harness = TestReducerRunner(initial: s)
         // the windowed active's AX read claims 21 as ITS tab, moving it out of the fullscreen group
@@ -751,8 +791,8 @@ final class TestReducerRunnerTests: XCTestCase {
         let chromeB = window(101, spaceIds: [3], lastFocusOrder: 2)
         let other = window(200, pid: 700, spaceIds: [3], lastFocusOrder: 0)   // the app we alt-tab away from
         var s = state(windows: [chromeA, chromeB, other], frontmostPid: 700)
-        s.apps[700] = TrackedApp(state: ApplicationState(pid: 700, bundleIdentifier: "com.tencent.xinWeChat",
-            localizedName: "WeChat", isHidden: false), isActive: true)
+        s.apps[700] = ApplicationState(pid: 700, bundleIdentifier: "com.tencent.xinWeChat",
+            localizedName: "WeChat", isHidden: false)
         let harness = TestReducerRunner(initial: s)
         harness.run([
             // alt-tab 1: KeyTab focuses Chrome's window A; the activation arrives, then Chrome names A
@@ -777,8 +817,8 @@ final class TestReducerRunnerTests: XCTestCase {
         let chrome = window(100, spaceIds: [3], lastFocusOrder: 0)
         let older = window(101, spaceIds: [3], lastFocusOrder: 1)
         var s = state(windows: [chrome, older], frontmostPid: 600)
-        s.apps[600] = TrackedApp(state: ApplicationState(pid: 600, bundleIdentifier: "com.tencent.xinWeChat",
-            localizedName: "WeChat", isHidden: false), isActive: true)
+        s.apps[600] = ApplicationState(pid: 600, bundleIdentifier: "com.tencent.xinWeChat",
+            localizedName: "WeChat", isHidden: false)
         let harness = TestReducerRunner(initial: s)
         harness.run([
             // WeChat is frontmost and re-shows its hidden window: untracked wid, so only a discovery is armed
@@ -803,8 +843,8 @@ final class TestReducerRunnerTests: XCTestCase {
     func testReshownWindowOfAnAppThatWasNotFrontmostIsNotPromoted() {
         let chrome = window(100, spaceIds: [3], lastFocusOrder: 0)
         var s = state(windows: [chrome], frontmostPid: 500)
-        s.apps[600] = TrackedApp(state: ApplicationState(pid: 600, bundleIdentifier: "com.tencent.xinWeChat",
-            localizedName: "WeChat", isHidden: false), isActive: false)
+        s.apps[600] = ApplicationState(pid: 600, bundleIdentifier: "com.tencent.xinWeChat",
+            localizedName: "WeChat", isHidden: false)
         let harness = TestReducerRunner(initial: s)
         harness.run([
             .input(.windowOrderedIn(wid: 150, now: 10.0, inSpaceTransition: false)),
@@ -835,8 +875,8 @@ final class TestReducerRunnerTests: XCTestCase {
         let otherApp = window(44617, pid: 700, spaceIds: [4], lastFocusOrder: 1)
         let sibling = window(51081, spaceIds: [4], lastFocusOrder: 2)
         var s = state(windows: [wentFullscreen, otherApp, sibling])
-        s.apps[700] = TrackedApp(state: ApplicationState(pid: 700, bundleIdentifier: "com.anthropic.claudefordesktop",
-            localizedName: "Claude", isHidden: false), isActive: false)
+        s.apps[700] = ApplicationState(pid: 700, bundleIdentifier: "com.anthropic.claudefordesktop",
+            localizedName: "Claude", isHidden: false)
         let harness = TestReducerRunner(initial: s)
         harness.run([
             // entering fullscreen takes the desktop Space off screen; these 816s beat the Space notification
@@ -895,8 +935,8 @@ final class TestReducerRunnerTests: XCTestCase {
     func testOpeningAWindowJustAfterANewFinderTabKeepsTheWindowsSeparate() {
         var s = state(windows: [window(91, title: "Recents", lastFocusOrder: 1),
                                 window(93, title: "Recents", spaceIds: [3])])
-        s.apps[500] = TrackedApp(state: ApplicationState(pid: 500, bundleIdentifier: "com.apple.finder",
-            localizedName: "Finder", isHidden: false), isActive: true)
+        s.apps[500] = ApplicationState(pid: 500, bundleIdentifier: "com.apple.finder",
+            localizedName: "Finder", isHidden: false)
         s.formGroup([91, 93], representative: 93, reason: "test")
         let harness = TestReducerRunner(initial: s)
         harness.run([
@@ -960,8 +1000,8 @@ final class TestReducerRunnerTests: XCTestCase {
     func testHandoverIsNotRecordedAcrossApps() {
         var s = handoverState()
         s.windows.append(window(200, pid: 700, spaceIds: []))
-        s.apps[700] = TrackedApp(state: ApplicationState(pid: 700, bundleIdentifier: "com.other",
-            localizedName: "Other", isHidden: false), isActive: false)
+        s.apps[700] = ApplicationState(pid: 700, bundleIdentifier: "com.other",
+            localizedName: "Other", isHidden: false)
         let harness = TestReducerRunner(initial: s)
         harness.run([
             .input(.spaceMembershipChanged(wid: 100, spaceId: 3, added: false, now: 10.0, inSpaceTransition: false)),
@@ -1067,8 +1107,8 @@ final class TestReducerRunnerTests: XCTestCase {
     /// not survive the wait.
     func testPendingHandoverIsDroppedWhenTheDiscoveredWidBelongsToAnotherApp() {
         var s = state(windows: [window(100, spaceIds: [3], lastFocusOrder: 0)])
-        s.apps[700] = TrackedApp(state: ApplicationState(pid: 700, bundleIdentifier: "com.other",
-            localizedName: "Other", isHidden: false), isActive: false)
+        s.apps[700] = ApplicationState(pid: 700, bundleIdentifier: "com.other",
+            localizedName: "Other", isHidden: false)
         let harness = TestReducerRunner(initial: s)
         harness.run([
             .input(.spaceMembershipChanged(wid: 900, spaceId: 3, added: true, now: 10.0, inSpaceTransition: false)),
@@ -1187,7 +1227,7 @@ final class TestReducerRunnerTests: XCTestCase {
     /// highlight came to rest on a window the user never chose.
     func testZOrderNeverDemotesAWindowThatWasActuallyFocused() {
         var focused = window(100, spaceIds: [3], lastFocusOrder: 0)
-        focused.focusedAt = 10.0
+        focused.focusedAt = FocusTime(10.0)
         let harness = TestReducerRunner(initial: state(windows: [
             focused,
             window(101, spaceIds: [3], lastFocusOrder: 1),
@@ -1269,7 +1309,6 @@ final class TestReducerRunnerTests: XCTestCase {
     /// anything: a window quietly rejoining a Space is not attention.
     func testAnUngroupedTabJoiningASpaceOfAnInactiveAppDoesNotFront() {
         var s = state(windows: [window(549, spaceIds: [3], lastFocusOrder: 0), window(544, lastFocusOrder: 1)])
-        s.apps[500]?.isActive = false
         s.frontmostPid = nil
         let harness = TestReducerRunner(initial: s)
         harness.run([.input(.spaceMembershipChanged(wid: 544, spaceId: 3, added: true, now: 100.0,
