@@ -7,6 +7,14 @@ final class FocusIntentPolicyTests: XCTestCase {
     private let terminal: pid_t = 600
     private let finder: pid_t = 700
 
+    func testOnlyReturningToADifferentWindowOfABackgroundAppCanRequireDragPreparation() {
+        XCTAssertTrue(FocusIntentPolicy.returningToSibling(1, finder, frontPid: safari, focusedWid: 2))
+        XCTAssertFalse(FocusIntentPolicy.returningToSibling(1, finder, frontPid: finder, focusedWid: 2))
+        XCTAssertFalse(FocusIntentPolicy.returningToSibling(1, finder, frontPid: safari, focusedWid: 1))
+        XCTAssertFalse(FocusIntentPolicy.returningToSibling(1, finder, frontPid: safari, focusedWid: nil))
+        XCTAssertFalse(FocusIntentPolicy.returningToSibling(1, finder, frontPid: nil, focusedWid: 2))
+    }
+
     func testDeferredRaiseRequiresTheSameNativeFocusAtExecution() {
         XCTAssertTrue(FocusOutcomePolicy.mayRaise(1, safari, frontPid: safari, focusedWid: 1,
             current: true, now: 10.2, deadline: 11))
@@ -90,7 +98,7 @@ final class FocusIntentPolicyTests: XCTestCase {
         let first = policy.request(wid: 1, pid: safari, now: 0)
         policy.noteReordered(first, now: 0.01)
         let second = policy.request(wid: 2, pid: terminal, now: 0.2)
-        let repair = policy.finish(first, wid: 1, now: 0.5)
+        let repair = policy.finish(first, now: 0.5)
         XCTAssertEqual(repair?.generation, second, "the stale raise landed and nothing re-asserted the switch")
         XCTAssertEqual(repair?.wid, 2)
         XCTAssertEqual(repair?.pid, terminal)
@@ -102,7 +110,7 @@ final class FocusIntentPolicyTests: XCTestCase {
         var policy = FocusIntentPolicy()
         let first = policy.request(wid: 1, pid: safari, now: 0)
         _ = policy.request(wid: 2, pid: terminal, now: 0.2)
-        XCTAssertNil(policy.finish(first, wid: 1, now: 0.5))
+        XCTAssertNil(policy.finish(first, now: 0.5))
     }
 
     /// The ordinary single switch: nobody overtook it, so it owes nothing.
@@ -110,7 +118,7 @@ final class FocusIntentPolicyTests: XCTestCase {
         var policy = FocusIntentPolicy()
         let only = policy.request(wid: 1, pid: safari, now: 0)
         policy.noteReordered(only, now: 0.01)
-        XCTAssertNil(policy.finish(only, wid: 1, now: 0.02))
+        XCTAssertNil(policy.finish(only, now: 0.02))
     }
 
     /// Past the horizon the user has had a second to click somewhere themselves. Re-asserting then would take
@@ -120,7 +128,7 @@ final class FocusIntentPolicyTests: XCTestCase {
         let first = policy.request(wid: 1, pid: safari, now: 0)
         policy.noteReordered(first, now: 0.01)
         _ = policy.request(wid: 2, pid: terminal, now: 0.2)
-        XCTAssertNil(policy.finish(first, wid: 1, now: 0.2 + FocusIntentPolicy.repairHorizon + 0.01))
+        XCTAssertNil(policy.finish(first, now: 0.2 + FocusIntentPolicy.repairHorizon + 0.01))
     }
 
     /// Both stale operations clobbered the same intent, and the first repair already re-asserted it.
@@ -131,8 +139,8 @@ final class FocusIntentPolicyTests: XCTestCase {
         let second = policy.request(wid: 2, pid: terminal, now: 0.1)
         policy.noteReordered(second, now: 0.11)
         _ = policy.request(wid: 3, pid: safari, now: 0.2)
-        XCTAssertNotNil(policy.finish(first, wid: 1, now: 0.5))
-        XCTAssertNil(policy.finish(second, wid: 2, now: 0.6), "the intent was re-asserted twice for one clobber")
+        XCTAssertNotNil(policy.finish(first, now: 0.5))
+        XCTAssertNil(policy.finish(second, now: 0.6), "the intent was re-asserted twice for one clobber")
     }
 
     /// An operation reports its outcome once, so the re-assert cannot start another round of repairs.
@@ -141,8 +149,8 @@ final class FocusIntentPolicyTests: XCTestCase {
         let first = policy.request(wid: 1, pid: safari, now: 0)
         policy.noteReordered(first, now: 0.01)
         _ = policy.request(wid: 2, pid: terminal, now: 0.2)
-        XCTAssertNotNil(policy.finish(first, wid: 1, now: 0.5))
-        XCTAssertNil(policy.finish(first, wid: 1, now: 0.6))
+        XCTAssertNotNil(policy.finish(first, now: 0.5))
+        XCTAssertNil(policy.finish(first, now: 0.6))
     }
 
     /// The generation is per request, not per window: holding the shortcut through a window and back still
@@ -162,7 +170,7 @@ final class FocusIntentPolicyTests: XCTestCase {
         let first = policy.request(wid: 1, pid: safari, now: 0)
         policy.noteReordered(first, now: 0.01)
         _ = policy.request(wid: 1, pid: safari, now: 0.2)
-        XCTAssertNil(policy.finish(first, wid: 1, now: 0.5))
+        XCTAssertNil(policy.finish(first, now: 0.5))
     }
 
     /// **What "one repair per intent" is allowed to swallow.** Terminal's operation fronted at 0.03 and its
@@ -176,9 +184,9 @@ final class FocusIntentPolicyTests: XCTestCase {
         let second = policy.request(wid: 2, pid: terminal, now: 0.02)
         policy.noteReordered(second, now: 0.03)
         _ = policy.request(wid: 3, pid: finder, now: 0.1)
-        XCTAssertNotNil(policy.finish(first, wid: 1, now: 0.3))
+        XCTAssertNotNil(policy.finish(first, now: 0.3))
         policy.noteReordered(second, now: 0.6)
-        XCTAssertEqual(policy.finish(second, wid: 2, now: 0.65)?.wid, 3,
+        XCTAssertEqual(policy.finish(second, now: 0.65)?.wid, 3,
                        "the raise landed after the repair that was supposed to cover it, and nothing re-asserted")
     }
 
@@ -190,7 +198,7 @@ final class FocusIntentPolicyTests: XCTestCase {
         policy.noteReordered(pending, now: 0.01)
         policy.supersede()
         XCTAssertFalse(policy.mayProceed(pending), "an operation kept acting after a focus it cannot repair to")
-        XCTAssertNil(policy.finish(pending, wid: 1, now: 0.3))
+        XCTAssertNil(policy.finish(pending, now: 0.3))
         XCTAssertNil(policy.awaitedAnswer(now: 0.3), "nothing was asked of an app, so nothing is awaited")
     }
 
@@ -204,6 +212,19 @@ final class FocusIntentPolicyTests: XCTestCase {
         XCTAssertEqual(policy.awaitedAnswer(now: 0.06)?.wid, 1)
         policy.heardBack(pid: safari)
         XCTAssertNil(policy.awaitedAnswer(now: 0.07))
+    }
+
+    func testOnlyTheCurrentSwitchTargetCanConfirmARapidVisit() {
+        var policy = FocusIntentPolicy()
+        let first = policy.request(wid: 1, pid: safari, now: 0)
+        let second = policy.request(wid: 2, pid: safari, now: 0.02)
+        XCTAssertFalse(policy.mayProceed(first))
+        XCTAssertTrue(policy.mayProceed(second))
+        XCTAssertNil(policy.awaitedGeneration(from: safari, window: 1, now: 0.03))
+        XCTAssertNil(policy.awaitedGeneration(from: terminal, window: 2, now: 0.03))
+        XCTAssertEqual(policy.awaitedGeneration(from: safari, window: 2, now: 0.03), second)
+        policy.heardBack(pid: safari)
+        XCTAssertNil(policy.awaitedGeneration(from: safari, window: 2, now: 0.04))
     }
 
     /// The read can beat the app to its own key change, and then names the window being left.

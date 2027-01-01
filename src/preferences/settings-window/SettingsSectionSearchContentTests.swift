@@ -32,20 +32,20 @@ final class SettingsSectionSearchContentTests: XCTestCase {
 
     func testEmptyQueryAlwaysMatches() {
         let content = SettingsSectionSearchContent()
-        XCTAssertTrue(content.matches(""), "an empty query keeps every section visible")
-        XCTAssertTrue(content.matches("   "), "a whitespace-only query is treated as empty")
+        XCTAssertTrue(content.matches(SettingsSearch.Query("")), "an empty query keeps every section visible")
+        XCTAssertTrue(content.matches(SettingsSearch.Query("   ")), "a whitespace-only query is treated as empty")
     }
 
     func testBaseStringIsSearchable() {
         let content = SettingsSectionSearchContent(strings: ["Appearance"], targets: [])
-        XCTAssertTrue(content.matches("appea"), "a base string must drive a match")
-        XCTAssertFalse(content.matches("zzzzz"), "a non-matching query must not match")
+        XCTAssertTrue(content.matches(SettingsSearch.Query("appea")), "a base string must drive a match")
+        XCTAssertFalse(content.matches(SettingsSearch.Query("zzzzz")), "a non-matching query must not match")
     }
 
     func testDynamicStringIsSearchable() {
         let content = SettingsSectionSearchContent()
         content.setDynamic(strings: ["Shortcut 1"], targets: [])
-        XCTAssertTrue(content.matches("sho"),
+        XCTAssertTrue(content.matches(SettingsSearch.Query("sho")),
             "a string published via setDynamic must be searchable — this is the sidebar-row path")
     }
 
@@ -53,8 +53,8 @@ final class SettingsSectionSearchContentTests: XCTestCase {
         let tf = NSTextField(labelWithString: "Shortcut 1")
         let content = SettingsSectionSearchContent()
         content.setDynamic(strings: [], targets: [SettingsSearchHighlight.highlightTarget(tf)!])
-        XCTAssertTrue(content.matches("Sho"), "a dynamic highlight target alone must drive section visibility")
-        content.highlightMatches("Sho")
+        XCTAssertTrue(content.matches(SettingsSearch.Query("Sho")), "a dynamic highlight target alone must drive section visibility")
+        content.highlightMatches(SettingsSearch.Query("Sho"))
         XCTAssertTrue(hasMatchColor(tf), "highlightMatches must light up the dynamic target's label")
     }
 
@@ -66,7 +66,7 @@ final class SettingsSectionSearchContentTests: XCTestCase {
         let firstTf = NSTextField(labelWithString: "Shortcut 1")
         let firstTarget = SettingsSearchHighlight.highlightTarget(firstTf)!
         content.setDynamic(strings: ["Shortcut 1"], targets: [firstTarget])
-        XCTAssertTrue(content.matches("Shortcut 1"))
+        XCTAssertTrue(content.matches(SettingsSearch.Query("Shortcut 1")))
 
         // Rebuild: refreshShortcutRows recreates the rows as fresh instances.
         let rebuiltTf = NSTextField(labelWithString: "Shortcut 2")
@@ -77,11 +77,11 @@ final class SettingsSectionSearchContentTests: XCTestCase {
             "the removed row's highlight target must be dropped, not left dangling")
         XCTAssertTrue(content.highlightTargets.contains { $0 === rebuiltTarget },
             "the rebuilt row's highlight target must be registered")
-        XCTAssertFalse(content.matches("Shortcut 1"),
+        XCTAssertFalse(content.matches(SettingsSearch.Query("Shortcut 1")),
             "the removed row must no longer be searchable")
-        XCTAssertTrue(content.matches("Shortcut 2"),
+        XCTAssertTrue(content.matches(SettingsSearch.Query("Shortcut 2")),
             "the rebuilt row must be searchable")
-        content.highlightMatches("Sho")
+        content.highlightMatches(SettingsSearch.Query("Sho"))
         XCTAssertTrue(hasMatchColor(rebuiltTf),
             "regression: a rebuilt 'Shortcut N' row must light up when the user types 'sho'")
     }
@@ -102,7 +102,7 @@ final class SettingsSectionSearchContentTests: XCTestCase {
         let tf = NSTextField(labelWithString: "Shortcut 1")
         let content = SettingsSectionSearchContent()
         content.setDynamic(strings: [], targets: [SettingsSearchHighlight.highlightTarget(tf)!])
-        content.highlightMatches("Sho")
+        content.highlightMatches(SettingsSearch.Query("Sho"))
         XCTAssertTrue(hasMatchColor(tf))
         content.clearHighlights()
         XCTAssertFalse(hasMatchColor(tf), "clearHighlights must revert dynamic targets too")

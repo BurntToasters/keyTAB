@@ -19,14 +19,16 @@ order** — no other rule looks at runs of events any more.
 - an answer supersedes whatever that process had pending, **including its deadline** — otherwise a run
   commits `settle` after its FIRST member rather than after its last
 - every answer carries the process generation and ingress sequence allocated when AX delivered it; settling
-  delays commitment without redating the evidence behind a click that arrived during the delay
+  delays commitment without changing that sequence
 - a deadline is identified by that unique ingress sequence, so a timer left over from a superseded answer
   commits nothing even if two offers share the same clock reading
 - state is per process: one app's burst never delays another app's answer
 - a process exit drops its pending answer, so a reused pid inherits nothing
 
-Recent hardware input uses a 60ms settle, a little over the measured 29ms spacing. When the last key,
-mouse button or scroll event is older than 500ms, the app gets 400ms of quiet after its last answer.
+Recent hardware input and cross-app overview picks use a 60ms settle, a little over the measured 29ms
+spacing. Outside overview picks, a sibling reported during a pending switch gets the programmatic
+interval even with recent input (see AttentionDriverSpecs). Otherwise, when the last key, mouse button or scroll event is older than 500ms,
+the app gets 400ms of quiet after its last answer.
 This groups both the raises 150ms apart in A-11 and the handoff in WL-04, where the destination took
 focus about 310ms after the intermediate window. A user switching twice can still record both visits.
 
@@ -48,6 +50,5 @@ focus about 310ms after the intermediate window. A user switching twice can stil
 - **testSeparateUserSwitchesKeepBothVisits** — two keyboard-driven switches 100ms apart each count.
 - **testSeparateProgrammaticSwitchesKeepBothVisits** — two app-driven changes that each settle count separately.
 
-The cross-policy integration case lives in `AttentionDriverTests`:
-`AX(B2) → exact click(B1) → AX timer fires` leaves B1 in front because the delayed AX offer retains its
-earlier sequence.
+In `testSemanticAnswerKeepsIngressOrderAcrossSettleDelay`, a later AX answer supersedes
+a pending offer even when the offer's timer fires last.

@@ -13,60 +13,72 @@ final class SearchModeResolverTests: XCTestCase {
     // MARK: - A. Session entry
 
     func testEntryStartedInSearchBeginsEditing() {
-        XCTAssertEqual(SearchModeResolver.startMode(startInSearch: true), .editing)
+        XCTAssertEqual(SearchModeResolver(startInSearch: true).mode, .editing)
     }
 
     func testEntryNormalSessionStartsOff() {
-        XCTAssertEqual(SearchModeResolver.startMode(startInSearch: false), .off)
+        XCTAssertEqual(SearchModeResolver(startInSearch: false).mode, .off)
     }
 
     // MARK: - B. Toggle route (the search shortcut)
 
     func testToggleFromOffEntersEditing() {
-        XCTAssertEqual(SearchModeResolver.toggle(mode: .off), .enterEditing)
+        XCTAssertEqual(SearchModeResolver(startInSearch: false).toggle, .enterEditing)
     }
 
     func testToggleFromEditingDisables() {
-        XCTAssertEqual(SearchModeResolver.toggle(mode: .editing), .disable)
+        XCTAssertEqual(SearchModeResolver(startInSearch: true).toggle, .disable)
     }
 
     // MARK: - C. Enter editing
 
     func testEnterFromOffEntersEditing() {
-        XCTAssertEqual(SearchModeResolver.enableEditing(mode: .off), .enterEditing)
+        var search = SearchModeResolver(startInSearch: false)
+        XCTAssertEqual(search.enableEditing(), .enterEditing)
     }
 
     func testEnterWhenAlreadyEditingJustPlacesCaret() {
-        XCTAssertEqual(SearchModeResolver.enableEditing(mode: .editing), .placeCaretOnly)
+        var search = SearchModeResolver(startInSearch: true)
+        XCTAssertEqual(search.enableEditing(), .placeCaretOnly)
     }
 
     // MARK: - D. Disable
 
     func testDisableFromEditingExitsToOff() {
-        XCTAssertEqual(SearchModeResolver.disable(mode: .editing), .exitToOff)
+        var search = SearchModeResolver(startInSearch: true)
+        XCTAssertEqual(search.disable(), true)
     }
 
     func testDisableWhenAlreadyOffIsNoOp() {
-        XCTAssertEqual(SearchModeResolver.disable(mode: .off), .noOp)
+        var search = SearchModeResolver(startInSearch: false)
+        XCTAssertEqual(search.disable(), false)
     }
 
     // MARK: - E. Escape depends on how search was entered
 
     func testEscapeEditingToggledMidSessionExitsSearch() {
-        XCTAssertEqual(SearchModeResolver.escape(mode: .editing, entry: .toggledMidSession), .exitSearch)
+        var search = SearchModeResolver(startInSearch: false)
+        _ = search.enableEditing()
+        XCTAssertEqual(search.escape, .exitSearch)
     }
 
     func testEscapeEditingStartedInSearchClosesSwitcher() {
         // searchOnRelease: search is the session, so Escape closes the whole switcher.
-        XCTAssertEqual(SearchModeResolver.escape(mode: .editing, entry: .startedInSearch), .closeSwitcher)
+        var search = SearchModeResolver(startInSearch: true)
+        _ = search.enableEditing()
+        XCTAssertEqual(search.escape, .closeSwitcher)
     }
 
     func testEscapeOffToggledMidSessionClosesSwitcher() {
-        XCTAssertEqual(SearchModeResolver.escape(mode: .off, entry: .toggledMidSession), .closeSwitcher)
+        var search = SearchModeResolver(startInSearch: false)
+        _ = search.disable()
+        XCTAssertEqual(search.escape, .closeSwitcher)
     }
 
     func testEscapeOffStartedInSearchClosesSwitcher() {
-        XCTAssertEqual(SearchModeResolver.escape(mode: .off, entry: .startedInSearch), .closeSwitcher)
+        var search = SearchModeResolver(startInSearch: true)
+        _ = search.disable()
+        XCTAssertEqual(search.escape, .closeSwitcher)
     }
 
     // MARK: - F. Key routing: navigation & tab

@@ -26,6 +26,12 @@ enum QaLifecycle {
         }
     }()
 
+    static var controlAccess: AccessibilityPermission.Access { permission(0) ? .full : .ungranted }
+    static var recordingGranted: Bool { permission(1) }
+    static func entry(for service: String) -> PermissionEntry {
+        permission(service == "kTCCServiceAccessibility" ? 2 : 3) ? .absent : .present
+    }
+
     static func permission(_ index: Int) -> Bool {
         permissionLock.lock()
         defer { permissionLock.unlock() }
@@ -66,8 +72,8 @@ enum QaLifecycle {
     }
 
     struct Snapshot: Codable {
-        var recoveryFailures: Int? = StartupRecovery.recordedFailuresForQa
-        var recoveryPending: Bool? = StartupRecovery.retryDelay != nil
+        var recoveryFailures: Int? = StartupRecovery.observation?.failures
+        var recoveryPending: Bool? = StartupRecovery.observation?.restartPending
         let session: String
         let pid: Int32
         let ready: Bool
@@ -190,9 +196,9 @@ enum QaLifecycle {
         let started = SystemPermissions.preStartupPermissionsPassed
         return Snapshot(session: session!, pid: getpid(), ready: started && finishedLaunching, launchCount: started ? launchCount : 0,
             accessibility: String(describing: AccessibilityPermission.status), screenRecording: String(describing: ScreenRecordingPermission.status),
-            axEntryAbsent: SystemPermissions.hasNoEntry("kTCCServiceAccessibility"), screenEntryAbsent: SystemPermissions.hasNoEntry("kTCCServiceScreenCapture"),
+            axEntryAbsent: SystemPermissions.entry(for: "kTCCServiceAccessibility") == .absent, screenEntryAbsent: SystemPermissions.entry(for: "kTCCServiceScreenCapture") == .absent,
             permissionsMocked: true, completed: started && Preferences.settingsWindowShownOnFirstLaunch,
-            switcher: started && TilesPanel.shared?.isVisible == true,
+            switcher: started && TilesPanel.shared.isVisible,
             actions: actions, surfaces: surfaces, error: error)
     }
 

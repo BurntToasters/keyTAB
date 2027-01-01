@@ -35,18 +35,18 @@ final class WindowSurfaceInventoryTests: XCTestCase {
 
     func testLaunchDiscoveryWaitsForTheRestOfAPartiallyCompletedInventory() {
         replace([raw(1, pid: 10), raw(2, pid: 20), raw(3, pid: 20)])
-        WindowSurfaceInventory.beginAcquisitions([1, 2, 3])
-        WindowSurfaceInventory.finishAcquisition(1)
+        let batch = WindowSurfaceInventory.beginAcquisitions([1, 2, 3])
+        WindowSurfaceInventory.finishAcquisition(1, batch)
         XCTAssertTrue(WindowSurfaceInventory.isDiscoveryPending, "TextEdit arriving must not open the first frame before Finder")
-        WindowSurfaceInventory.finishAcquisition(2)
+        WindowSurfaceInventory.finishAcquisition(2, batch)
         XCTAssertTrue(WindowSurfaceInventory.isDiscoveryPending, "A second window can still be awaiting its description")
-        WindowSurfaceInventory.finishAcquisition(3)
+        WindowSurfaceInventory.finishAcquisition(3, batch)
         XCTAssertFalse(WindowSurfaceInventory.isDiscoveryPending, "A completed inventory must not delay a later first summon")
     }
 
     func testDisappearingWindowsAndExitingAppsReleasePendingDiscovery() {
         replace([raw(1, pid: 10), raw(2, pid: 20), raw(3, pid: 30)])
-        WindowSurfaceInventory.beginAcquisitions([1, 2, 3])
+        _ = WindowSurfaceInventory.beginAcquisitions([1, 2, 3])
         WindowSurfaceInventory.remove(1)
         WindowSurfaceInventory.remove(pid: 20)
         XCTAssertTrue(WindowSurfaceInventory.isDiscoveryPending)
@@ -56,9 +56,9 @@ final class WindowSurfaceInventoryTests: XCTestCase {
 
     func testRepeatedAcquisitionRequestsDoNotKeepAResolvedWindowPending() {
         replace([raw(1)])
-        WindowSurfaceInventory.beginAcquisitions([1])
-        WindowSurfaceInventory.beginAcquisitions([1])
-        WindowSurfaceInventory.finishAcquisition(1)
+        _ = WindowSurfaceInventory.beginAcquisitions([1])
+        let batch = WindowSurfaceInventory.beginAcquisitions([1])
+        WindowSurfaceInventory.finishAcquisition(1, batch)
         XCTAssertFalse(WindowSurfaceInventory.isDiscoveryPending)
     }
 

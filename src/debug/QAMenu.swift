@@ -76,12 +76,12 @@ final class QAMenu: NSPanel {
     private func languageDropdown() -> NSPopUpButton {
         let dropdown = NSPopUpButton()
         dropdown.addItems(withTitles: LanguagePreference.allCases.map { $0.localizedString })
-        dropdown.selectItem(at: CachedUserDefaults.intFromMacroPref("language", LanguagePreference.allCases))
+        dropdown.selectItem(at: Preferences.store.choiceIndex("language", LanguagePreference.allCases))
         dropdown.onAction = { sender in
             let index = (sender as! NSPopUpButton).indexOfSelectedItem
             UserDefaults.standard.set(String(index), forKey: "language")
-            CachedUserDefaults.removeFromCache("language")
-            if Preferences.language == .systemDefault { UserDefaults.standard.removeObject(forKey: "AppleLanguages") } else { UserDefaults.standard.set([Preferences.language.appleLanguageCode!], forKey: "AppleLanguages") }
+            Preferences.store.invalidate()
+            Preferences.language.applyToAppleLanguages()
             App.restart()
         }
         return dropdown

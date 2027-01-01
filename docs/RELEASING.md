@@ -23,7 +23,7 @@ update is installed only if the private key signed it. The only paid prerequisit
 Apple's Developer Program (the Developer ID certificate and notarization), not Sparkle.
 
 1. On the Mac that will sign releases, download the Sparkle release matching `vendor/Sparkle/UPSTREAM` (currently
-   2.11.1) from <https://github.com/sparkle-project/Sparkle/releases> and unpack it. The vendored copy omits
+   2.11.2) from <https://github.com/sparkle-project/Sparkle/releases> and unpack it. The vendored copy omits
    `generate_keys`.
 2. Run `./bin/generate_keys`. It creates the private key in your login keychain (account `ed25519`) and prints
    the public key. Run it again later with `-p` to print the public key.

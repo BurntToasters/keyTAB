@@ -122,7 +122,7 @@ final class SearchDiscoveryHint {
         let recordsHistory = session.searchDiscovery.recordsHistory
         hint.onDismiss = { [weak self] in
             self?.cancel()
-            if recordsHistory { Preferences.set("showSearchHint", false) }
+            if recordsHistory { Preferences.set("showSearchHint", "false") }
         }
         guard let frame = prepareFrame(hint, shortcut) else { return }
         hint.setFrame(frame, display: false)
@@ -210,7 +210,7 @@ final class SearchDiscoveryHint {
     private func context() -> SearchDiscoveryPolicy.Context {
         SearchDiscoveryPolicy.Context(
             windowCount: Windows.list.count { $0.shouldShowTheUser && !$0.isWindowlessApp },
-            enabled: CachedUserDefaults.bool("showSearchHint"),
+            enabled: Preferences.store.bool("showSearchHint"),
             searchActive: TilesView.isSearchModeOn,
             blockedByOtherUI: isOtherUIBlocking,
             hasShortcut: offeredExtra != nil || usableShortcut() != nil,
@@ -226,12 +226,11 @@ final class SearchDiscoveryHint {
         guard let shortcut = ControlsTab.shortcuts["searchShortcut"]?.shortcut,
               shortcut.keyCode != .none || !shortcut.modifierFlags.isEmpty else { return nil }
         let index = SwitcherSession.activeShortcutIndex
-        let hold = ControlsTab.shortcuts[Preferences.indexToName("holdShortcut", index)]?.shortcut.carbonModifierFlags.cleaned() ?? 0
+        let hold = ControlsTab.shortcuts[SwitcherProfile(index)?.key("holdShortcut") ?? ""]?.shortcut.carbonModifierFlags.cleaned() ?? 0
         let modifiers = shortcut.carbonModifierFlags.cleaned() | hold
-        let next = Preferences.indexToName("nextWindowShortcut", index)
+        let next = SwitcherProfile(index)?.key("nextWindowShortcut")
         guard !ControlsTab.shortcuts.contains(where: { key, entry in
-            guard key != "searchShortcut", entry.scope == .local || key == next,
-                  entry.index == nil || entry.index == index else { return false }
+            guard key != "searchShortcut", entry.scope == .local || key == next else { return false }
             let other = entry.shortcut
             return other.keyCode == shortcut.keyCode && (other.carbonModifierFlags.cleaned() | hold) == modifiers
         }) else { return nil }
@@ -247,7 +246,7 @@ final class SearchDiscoveryHint {
     }
 
     private func extraShortcutCandidate() -> ExtraShortcutHint? {
-        guard SwitcherSession.activeShortcutIndex == 0, Preferences.appsToShow[0] == .all,
+        guard SwitcherSession.activeShortcutIndex == 0, Preferences.appsToShow(0) == .all,
               let pid = Applications.frontmostPid,
               let app = Applications.list.first(where: { $0.pid == pid }), let name = app.localizedName,
               let hold = ControlsTab.shortcuts["holdShortcut"]?.shortcut,
@@ -267,23 +266,14 @@ final class SearchDiscoveryHint {
             "showTabsAsWindows",
         ]
         for index in 1 ..< Preferences.shortcutCount {
-            guard Preferences.appsToShow[index] == .active, Preferences.groupApps(index) == .allWindows,
+            guard let profile = SwitcherProfile(index), Preferences.appsToShow(index) == .active, Preferences.groupApps(index) == .allWindows,
                   matchingFilters.allSatisfy({
                       UserDefaults.standard.string(forKey: $0) == UserDefaults.standard.string(
-                          forKey: Preferences.indexToName(
-                              $0,
-                              index
-                          )
+                          forKey: profile.key($0)
                       ) }),
-                  let targetHold = ControlsTab.shortcuts[Preferences.indexToName(
-                      "holdShortcut",
-                      index
-                  )]?.shortcut,
+                  let targetHold = ControlsTab.shortcuts[profile.key("holdShortcut")]?.shortcut,
                   targetHold.carbonModifierFlags.cleaned() == hold.carbonModifierFlags.cleaned(),
-                  let next = ControlsTab.shortcuts[Preferences.indexToName(
-                      "nextWindowShortcut",
-                      index
-                  )]?.shortcut,
+                  let next = ControlsTab.shortcuts[profile.key("nextWindowShortcut")]?.shortcut,
                   next.keyCode != .none,
                   next.carbonModifierFlags.cleaned() == hold.carbonModifierFlags.cleaned(),
                   let _ = SearchDiscoveryShortcut.label(Shortcut(
@@ -293,7 +283,7 @@ final class SearchDiscoveryHint {
                       charactersIgnoringModifiers: nil
                   )) else { continue }
             let conflicts = ControlsTab.shortcuts.contains { id, entry in
-                id != Preferences.indexToName("nextWindowShortcut", index) && !id.hasPrefix("holdShortcut")
+                id != SwitcherProfile(index)?.key("nextWindowShortcut") && !id.hasPrefix("holdShortcut")
                     && (entry.scope == .local || id.hasPrefix("nextWindowShortcut"))
                     && entry.shortcut.keyCode == next.keyCode
                     &&

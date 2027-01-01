@@ -11,21 +11,21 @@ final class MissionControlOverlayTests: XCTestCase {
         wm(layer, CGRect(origin: .zero, size: screen))
     }
 
-    private func gesture(_ surfaces: [MissionControlOverlay.Surface]) -> MissionControlOverlay.Gesture {
+    private func gesture(_ surfaces: [MissionControlOverlay.Surface]) -> MissionControlState? {
         MissionControlOverlay.gesture(surfaces, screenSizes: [screen])
     }
 
     func testNothingUpIsNoGesture() {
-        XCTAssertEqual(gesture([fullScreen(0)]), MissionControlOverlay.Gesture.none)
+        XCTAssertEqual(gesture([fullScreen(0)]), .inactive)
     }
 
     func testFullScreenShieldIsAppExpose() {
-        XCTAssertEqual(gesture([fullScreen(MissionControlOverlay.exposeShieldLevel)]), .appExpose)
+        XCTAssertEqual(gesture([fullScreen(MissionControlOverlay.exposeShieldLevel)]), .showFrontWindows)
     }
 
     func testShieldWithSpacesBarIsMissionControl() {
         let bar = wm(MissionControlOverlay.spacesBarLevel, CGRect(x: 0, y: 0, width: 2560, height: 120))
-        XCTAssertEqual(gesture([fullScreen(MissionControlOverlay.exposeShieldLevel), bar]), .missionControl)
+        XCTAssertEqual(gesture([fullScreen(MissionControlOverlay.exposeShieldLevel), bar]), .showAllWindows)
     }
 
     func testShowDesktopOverlayIsShowDesktop() {
@@ -34,24 +34,24 @@ final class MissionControlOverlayTests: XCTestCase {
 
     func testSmallSurfaceAtShieldLevelIsNotAGesture() {
         let observed = wm(MissionControlOverlay.exposeShieldLevel, CGRect(x: 2823, y: 771, width: 66, height: 82))
-        XCTAssertEqual(gesture([observed]), MissionControlOverlay.Gesture.none)
+        XCTAssertEqual(gesture([observed]), .inactive)
     }
 
     func testShieldMatchesAnyScreenSize() {
         let small = CGSize(width: 1512, height: 982)
         let shield = wm(MissionControlOverlay.exposeShieldLevel, CGRect(x: 2560, y: 0, width: small.width, height: small.height))
-        XCTAssertEqual(MissionControlOverlay.gesture([shield], screenSizes: [screen, small]), .appExpose)
+        XCTAssertEqual(MissionControlOverlay.gesture([shield], screenSizes: [screen, small]), .showFrontWindows)
     }
 
     func testOtherOwnersAtShieldLevelAreIgnored() {
         let other = MissionControlOverlay.Surface(ownerName: "SomeApp", layer: MissionControlOverlay.exposeShieldLevel,
             bounds: CGRect(origin: .zero, size: screen))
-        XCTAssertEqual(gesture([other]), MissionControlOverlay.Gesture.none)
+        XCTAssertEqual(gesture([other]), .inactive)
     }
 
     func testShieldWithoutBoundsIsNotAGesture() {
         let shield = MissionControlOverlay.Surface(ownerName: MissionControlOverlay.windowManagerProcessName,
             layer: MissionControlOverlay.exposeShieldLevel, bounds: nil)
-        XCTAssertEqual(gesture([shield]), MissionControlOverlay.Gesture.none)
+        XCTAssertEqual(gesture([shield]), .inactive)
     }
 }

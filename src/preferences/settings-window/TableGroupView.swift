@@ -1,7 +1,5 @@
 import Cocoa
 
-/// A custom view that organizes an array of views into a vertical stack to show the system like UI,
-/// with specific handling for `TableGroupView` and other view types.
 class TableGroupSetView: NSStackView {
     override var acceptsFirstResponder: Bool { true }
     static let spacing = CGFloat(20)
@@ -164,23 +162,18 @@ class TableGroupSetView: NSStackView {
     }
 }
 
-/// A custom component view that organizes titles and rows in a stack view format,
-/// likes system settings UI, with configurable styles and events.
 class TableGroupView: ClickHoverStackView {
     static let spacing = CGFloat(10)
     static let padding = CGFloat(10)
     static let rowIntraSpacing = CGFloat(5)
     static let cornerRadius = CGFloat(5)
     static let borderWidth = CGFloat(1)
-    /// Corner of the native `.primary` NSBox card, so row hovers and masked containers clip to it.
-    /// Measured on macOS 27 (12pt continuous, like System Settings); older releases draw a tighter group box.
+    // The native primary box has a 12 pt continuous corner on macOS 27.
     static let cardCornerRadius: CGFloat = {
         if #available(macOS 26.0, *) { return 12 }
         return cornerRadius
     }()
 
-    /// The native group box AppKit draws behind System Settings-style forms. It adapts to Dark/Light
-    /// and to the OS release on its own.
     static func makeCard() -> NSBox {
         let card = NSBox()
         card.boxType = .primary
@@ -236,9 +229,7 @@ class TableGroupView: ClickHoverStackView {
         setupView(hasHeader: hasHeader)
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("Class only supports programmatic initialization")
-    }
+    required init?(coder: NSCoder) { nil }
 
     private func setupView(hasHeader: Bool) {
         orientation = .vertical
@@ -362,23 +353,9 @@ class TableGroupView: ClickHoverStackView {
                 onClick: EventClosure? = nil,
                 onMouseEntered: EventClosure? = nil,
                 onMouseExited: EventClosure? = nil) -> RowInfo {
-        let rowView = createRowView()
-        let leftViews = [TableGroupView.makeText(leftText)]
-        let mainRow = createMainRow(leftViews: leftViews, rightViews: rightViews)
-        setMainRow(mainRow, in: rowView)
-        if let subText {
-            let subLabel = createSubLabel(with: subText)
-            setSecondaryRow([subLabel], rowView: rowView, mainRow: mainRow)
-        } else {
-            mainRow.bottomAnchor.constraint(equalTo: rowView.bottomAnchor, constant: -TableGroupView.padding).isActive = true
-        }
-        let rowInfo = RowInfo(view: rowView)
-        rowInfo.leftViews = leftViews
-        finalizeRow(rowInfo: rowInfo, rowView: rowView, isAddSeparator: isAddSeparator,
+        addRow(leftViews: [TableGroupView.makeText(leftText)], rightViews: rightViews,
+            secondaryViews: subText.map { [createSubLabel(with: $0)] }, isAddSeparator: isAddSeparator,
             onClick: onClick, onMouseEntered: onMouseEntered, onMouseExited: onMouseExited)
-        rowInfoTables[rowInfoTables.count - 1].append(rowInfo)
-        updateRowCornerRadius()
-        return rowInfo
     }
 
     @discardableResult
@@ -407,7 +384,6 @@ class TableGroupView: ClickHoverStackView {
         return rowInfo
     }
 
-    /// Rows always go to the table opened last: `addNewTable` is what starts a new one.
     private func finalizeRow(rowInfo: RowInfo, rowView: ClickHoverStackView, isAddSeparator: Bool,
                              onClick: EventClosure?, onMouseEntered: EventClosure?, onMouseExited: EventClosure?) {
         rowInfo.previousSeparator = addSeparatorIfNeeded(isAddSeparator: isAddSeparator)
@@ -446,19 +422,12 @@ class TableGroupView: ClickHoverStackView {
     }
 
     static func makeText(_ leftText: String?, bold: Bool = false) -> LightLabel {
-        // Use `LightLabel` (custom NSView + `NSAttributedString.draw`) instead of `NSTextField`.
-        // For static row titles, NSTextField pays a per-redraw cost on every key-state cascade
-        // (NSCell setup, TextKit2 layout, the Tahoe SwiftUI-text bridge) that LightLabel avoids.
-        // Same visible behavior; substantially cheaper at scale (hundreds of labels per window).
         let leftLabel = LightLabel(leftText ?? "")
         if bold {
             leftLabel.font = NSFont.systemFont(ofSize: 13, weight: .medium)
         }
-        leftLabel.alignment = .left
-        leftLabel.lineBreakMode = .byTruncatingTail
-        leftLabel.maximumNumberOfLines = 1
         SettingsSearchIndex.registerString(leftText)
-        SettingsSearchIndex.registerTarget(SettingsSearchHighlight.highlightTarget(leftLabel))
+        SettingsSearchIndex.registerTarget(for: leftLabel, SettingsSearchHighlight.highlightTarget(leftLabel))
         return leftLabel
     }
 
@@ -519,17 +488,14 @@ class TableGroupView: ClickHoverStackView {
         return subLabel
     }
 
-    private func setSecondaryRow(_ secondaryRows: [NSView]?, rowView: ClickHoverStackView, mainRow: NSStackView,
-                                 orientation: NSUserInterfaceLayoutOrientation = .horizontal,
-                                 alignment: NSLayoutConstraint.Attribute = .leading,
-                                 topGap: CGFloat = 2) {
+    private func setSecondaryRow(_ secondaryRows: [NSView], rowView: ClickHoverStackView, mainRow: NSStackView,
+                                 orientation: NSUserInterfaceLayoutOrientation, alignment: NSLayoutConstraint.Attribute,
+                                 topGap: CGFloat) {
         let secondaryRow = NSStackView()
         secondaryRow.orientation = orientation
         secondaryRow.alignment = alignment
         secondaryRow.spacing = TableGroupView.rowIntraSpacing
-        if let secondaryRows {
-            secondaryRow.setViews(secondaryRows, in: .leading)
-        }
+        secondaryRow.setViews(secondaryRows, in: .leading)
         rowView.addSubview(secondaryRow)
         secondaryRow.translatesAutoresizingMaskIntoConstraints = false
         secondaryRow.topAnchor.constraint(equalTo: mainRow.bottomAnchor, constant: topGap).isActive = true

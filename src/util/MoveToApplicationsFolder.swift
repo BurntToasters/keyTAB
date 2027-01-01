@@ -1,29 +1,9 @@
 import AppKit
 import Darwin
-
-// Replacement for the LetsMove pod (~600 lines of Obj-C, 436 KB framework).
-// Preserves the user-visible behaviour:
-//  - Skip if user opted out previously (same UserDefaults key for cross-version continuity)
-//  - Skip if already in any Applications folder (and not nested in another .app)
-//  - Detect running instance at destination → switch to it and quit self
-//  - NSAlert with suppression checkbox
-//  - Copy bundle and relaunch
-//  - If launched from a disk image: detach DMG after relaunch
-// Intentionally drops:
-//  - AuthorizationExecuteWithPrivileges path (deprecated since 10.7; KeyTab users
-//    drag from DMG → /Applications is writable in the common case)
-//  - AppleScript trash fallback (KeyTab is not subject to app translocation since it
-//    requires Accessibility permission, which can't be granted to translocated apps)
 enum MoveToApplicationsFolder {
-    // Same key as LetsMove so users who already opted out stay opted out across the migration.
     private static let suppressKey = "moveToApplicationsFolderAlertSuppress"
     private(set) static var inProgress = false
-
     static func promptIfNeeded() {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { promptIfNeeded() }
-            return
-        }
         if UserDefaults.standard.bool(forKey: suppressKey) { return }
         let bundlePath = Bundle.main.bundlePath
         let nested = isNestedInAnotherApp(bundlePath)
@@ -35,7 +15,6 @@ enum MoveToApplicationsFolder {
         guard let applicationsDir = NSSearchPathForDirectoriesInDomains(.applicationDirectory, .localDomainMask, true).last else { return }
         let bundleName = (bundlePath as NSString).lastPathComponent
         let destinationPath = (applicationsDir as NSString).appendingPathComponent(bundleName)
-        // We don't ship the authorized-install path; if /Applications isn't writable, advise manual move.
         let needsAuthorization = !fm.isWritableFile(atPath: applicationsDir)
             || (fm.fileExists(atPath: destinationPath) && !fm.isWritableFile(atPath: destinationPath))
         if needsAuthorization {
@@ -51,7 +30,7 @@ enum MoveToApplicationsFolder {
         alert.informativeText = info
         alert.addButton(withTitle: NSLocalizedString("Move to Applications Folder", comment: "LetsMove replacement alert"))
         let cancel = alert.addButton(withTitle: NSLocalizedString("Do Not Move", comment: "LetsMove replacement alert"))
-        cancel.keyEquivalent = "\u{1b}" // Escape
+        cancel.keyEquivalent = "\u{1b}"
         alert.showsSuppressionButton = true
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         let response = alert.runModal()
@@ -61,7 +40,6 @@ enum MoveToApplicationsFolder {
             }
             return
         }
-        // If a copy already exists in /Applications and is running, switch to it and quit self.
         if fm.fileExists(atPath: destinationPath) {
             if isApplicationRunning(at: destinationPath) {
                 let task = Process()
@@ -84,34 +62,28 @@ enum MoveToApplicationsFolder {
             showCouldNotMoveAlert(needsAdmin: false)
             return
         }
-        // Trash the original (best effort — failure is non-fatal, the user still has a working copy in /Applications)
         if !nested && diskImageDevice == nil {
             try? fm.trashItem(at: URL(fileURLWithPath: bundlePath), resultingItemURL: nil)
         }
         relaunch(at: destinationPath, dmgDevice: diskImageDevice)
         exit(0)
     }
-
     private static func isInApplicationsFolder(_ path: String) -> Bool {
         for appDir in NSSearchPathForDirectoriesInDomains(.applicationDirectory, .allDomainsMask, true) where path.hasPrefix(appDir) {
             return true
         }
-        // Catch additional Applications folders on non-system partitions
         return (path as NSString).pathComponents.contains("Applications")
     }
-
     private static func isInDownloadsFolder(_ path: String) -> Bool {
         for downloadsDir in NSSearchPathForDirectoriesInDomains(.downloadsDirectory, .allDomainsMask, true) where path.hasPrefix(downloadsDir) {
             return true
         }
         return false
     }
-
     private static func isNestedInAnotherApp(_ path: String) -> Bool {
         let parent = (path as NSString).deletingLastPathComponent
         return (parent as NSString).pathComponents.contains { ($0 as NSString).pathExtension == "app" }
     }
-
     private static func isApplicationRunning(at bundlePath: String) -> Bool {
         let standardized = (bundlePath as NSString).standardizingPath
         for running in NSWorkspace.shared.runningApplications {
@@ -121,9 +93,6 @@ enum MoveToApplicationsFolder {
         }
         return false
     }
-
-    // hdiutil info -plist returns mounted images; if our bundle's filesystem matches one of its
-    // dev-entries, we're running from a DMG and want to detach it after relaunch.
     private static func containingDiskImageDevice(_ path: String) -> String? {
         let parent = (path as NSString).deletingLastPathComponent
         var fs = statfs()
@@ -154,13 +123,11 @@ enum MoveToApplicationsFolder {
         }
         return nil
     }
-
     private static func relaunch(at destinationPath: String, dmgDevice: String?) {
         let pid = ProcessInfo.processInfo.processIdentifier
         let quoted = shellQuoted(destinationPath)
         var script = "(while /bin/kill -0 \(pid) >&/dev/null; do /bin/sleep 0.1; done; /usr/bin/open \(quoted))"
         if let dmgDevice {
-            // 5s grace lets the old PID actually die before unmount; if files are open hdiutil will refuse.
             script += " && (/bin/sleep 5 && /usr/bin/hdiutil detach \(shellQuoted(dmgDevice)) >&/dev/null) &"
         } else {
             script += " &"
@@ -170,11 +137,9 @@ enum MoveToApplicationsFolder {
         task.arguments = ["-c", script]
         try? task.run()
     }
-
     private static func shellQuoted(_ s: String) -> String {
         "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
-
     private static func showCouldNotMoveAlert(needsAdmin: Bool) {
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("Could not move to Applications folder", comment: "LetsMove replacement alert")

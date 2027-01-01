@@ -50,7 +50,7 @@ final class StartupRecoveryPolicyTests: XCTestCase {
         let store = StartupRecoveryStore(directory: directory)
         _ = try store.recordFailure()
         for count in [-1, 0, 4, Int.max] {
-            let bytes = try JSONEncoder().encode(StartupRecoveryRecord(failures: count, generation: UUID()))
+            let bytes = try JSONSerialization.data(withJSONObject: ["failures": count, "generation": UUID().uuidString])
             try bytes.write(to: directory.appendingPathComponent("startup-recovery.json"))
             XCTAssertThrowsError(try store.recordFailure())
         }
@@ -87,6 +87,8 @@ final class StartupRecoveryPolicyTests: XCTestCase {
     func testClearNeedsOneMinuteAfterReadyNotAfterProcessLaunch() {
         var policy = StartupRecoveryPolicy()
         XCTAssertFalse(policy.canClear(at: 1000))
+        _ = policy.beginInstallation()
+        for input in RequiredInput.allCases { _ = policy.installed(input) }
         policy.becameReady(at: 1000)
         XCTAssertFalse(policy.canClear(at: 1059.99))
         XCTAssertTrue(policy.canClear(at: 1060))
@@ -95,6 +97,8 @@ final class StartupRecoveryPolicyTests: XCTestCase {
 
     func testFailureDuringTheStableIntervalCancelsReset() {
         var policy = StartupRecoveryPolicy()
+        _ = policy.beginInstallation()
+        for input in RequiredInput.allCases { _ = policy.installed(input) }
         policy.becameReady(at: 100)
         XCTAssertTrue(policy.beginFailure())
         XCTAssertFalse(policy.canClear(at: 160))

@@ -9,38 +9,32 @@ import XCTest
 /// E alphabetical · F space · G tiebreak/symmetry.
 final class WindowOrderResolverTests: XCTestCase {
 
-    private func w(searchMatches: Bool = false, searchRelevance: Double = 0,
-                   isWindowlessApp: Bool = false, isHidden: Bool = false, isMinimized: Bool = false,
+    private func w(isWindowlessApp: Bool = false, isHidden: Bool = false, isMinimized: Bool = false,
                    isOnAllSpaces: Bool = false, spaceIndexes: [Int] = [],
                    lastFocusOrder: Int = 0, creationOrder: Int = 0,
                    appName: String = "App", windowTitle: String = "Title") -> OrderWindow {
-        let state = WindowState(id: "w", isPhantom: false, isWindowlessApp: isWindowlessApp,
-                                isFullscreen: false, isMinimized: isMinimized, isTabbed: false,
-                                isOnAllSpaces: isOnAllSpaces, spaceIds: [], spaceIndexes: spaceIndexes,
-                                lastFocusOrder: lastFocusOrder, creationOrder: creationOrder, title: windowTitle)
-        let app = ApplicationState(pid: 0, bundleIdentifier: nil, localizedName: appName, isHidden: isHidden)
-        return OrderWindow(state: state, app: app, searchMatches: searchMatches, searchRelevance: searchRelevance)
+        OrderWindow(isWindowlessApp: isWindowlessApp, isHidden: isHidden, isMinimized: isMinimized,
+                    space: .init(onAllSpaces: isOnAllSpaces, first: spaceIndexes.first),
+                    lastFocusOrder: lastFocusOrder, creationOrder: creationOrder, appName: appName, title: windowTitle)
+    }
+
+    private func rank(_ relevance: Double, lastFocusOrder: Int = 0) -> SearchRank {
+        SearchRank(relevance: relevance, lastFocusOrder: lastFocusOrder)
     }
 
     // MARK: - A. Search ranking
 
     func testSearchMatchedSortsBeforeUnmatched() {
-        XCTAssertTrue(WindowOrderResolver.isOrderedBefore(w(searchMatches: true), w(searchMatches: false),
-                                                          searchActive: true))
-        XCTAssertFalse(WindowOrderResolver.isOrderedBefore(w(searchMatches: false), w(searchMatches: true),
-                                                           searchActive: true))
+        XCTAssertTrue(rank(1) < rank(0))
+        XCTAssertFalse(rank(0) < rank(1))
     }
 
     func testSearchHigherRelevanceSortsFirst() {
-        XCTAssertTrue(WindowOrderResolver.isOrderedBefore(w(searchMatches: true, searchRelevance: 2),
-                                                          w(searchMatches: true, searchRelevance: 1),
-                                                          searchActive: true))
+        XCTAssertTrue(rank(2) < rank(1))
     }
 
     func testSearchEqualRelevanceTiebreaksByLastFocusOrder() {
-        XCTAssertTrue(WindowOrderResolver.isOrderedBefore(w(searchMatches: true, searchRelevance: 1, lastFocusOrder: 0),
-                                                          w(searchMatches: true, searchRelevance: 1, lastFocusOrder: 1),
-                                                          searchActive: true))
+        XCTAssertTrue(rank(1, lastFocusOrder: 0) < rank(1, lastFocusOrder: 1))
     }
 
     // MARK: - B. Show-at-the-end buckets
@@ -199,5 +193,29 @@ final class ApplicationRepresentativeResolverTests: XCTestCase {
     func testIneligibleStableRepresentativeDoesNotBlockReplacement() {
         XCTAssertEqual(ApplicationRepresentativeResolver.pick([c("available")], stableId: "filtered"),
             "available")
+    }
+}
+
+private struct ApplicationRepresentativeCandidate: Equatable {
+    let id: String
+    let isCurrentAttention: Bool
+    let isLastAttention: Bool
+    let isMainWindow: Bool
+    let lastFocusOrder: Int
+    let creationOrder: Int
+}
+private extension ApplicationRepresentativeResolver {
+    static func pick(_ rows: [ApplicationRepresentativeCandidate], stableId: String?) -> String? {
+        let process = ProcessGeneration(pid: 1, generation: 1)
+        func identity(_ index: Int) -> WindowIdentity { .init(process: process, wid: UInt32(index + 1)) }
+        let current = rows.firstIndex { $0.isCurrentAttention }.map { CurrentUserContext.window(identity($0)) } ?? .unknown
+        let stable = rows.firstIndex { $0.id == stableId }.map { identity($0).wid }
+        let attended = rows.firstIndex { $0.isLastAttention }.map(identity)
+        var resolver = Self(process: process, current: current, stable: stable, attended: attended)
+        for (i, row) in rows.enumerated() {
+            _ = resolver.indexToHide(considering: i, key: .init(wid: identity(i).wid, pid: process.pid),
+                                     main: row.isMainWindow, focus: row.lastFocusOrder, creation: row.creationOrder)
+        }
+        return resolver.representative.map { rows[Int($0) - 1].id }
     }
 }

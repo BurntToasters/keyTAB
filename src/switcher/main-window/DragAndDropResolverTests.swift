@@ -121,3 +121,17 @@ final class DragAndDropResolverTests: XCTestCase {
         XCTAssertEqual(DragAndDropResolver.dragOver(hasTarget: true, pastDeadzone: true, targetChanged: false, movedBeyondResetRadius: true), .track(restartTimer: true))
     }
 }
+
+private extension DragAndDropResolver {
+    static func passesThroughMouseUp(mouseDownWasSeen: Bool) -> Bool {
+        let id = UUID()
+        var press: PointerPress = mouseDownWasSeen ? .background(id) : .passThrough
+        return press.release(in: id, forwarding: false, outside: true, view: nil, owner: nil) == .forward
+    }
+
+    static func canDrop(hasTarget: Bool, hasWindow: Bool, hasAppBundleURL: Bool, urlCount: Int) -> Bool {
+        let url = URL(fileURLWithPath: "/Applications/Test.app")
+        let destination = hasTarget && hasWindow && hasAppBundleURL ? url : nil
+        return Drop(application: destination, urls: Array(repeating: url, count: urlCount)) != nil
+    }
+}

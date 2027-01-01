@@ -20,7 +20,7 @@ final class ShortcutModifierResolverTests: XCTestCase {
                        isModifierOnly: Bool = false, isEditing: Bool = false, hasCommand: Bool = false) -> Bool {
         ShortcutModifierResolver.matches(
             eventModifiers: event, shortcutModifiers: shortcut, holdModifiers: hold,
-            isHoldShortcut: isHold, isNextWindowShortcut: isNextWindow, sessionActive: sessionActive,
+            role: isHold ? .hold(.first) : isNextWindow ? .trigger(.first) : .local, sessionActive: sessionActive,
             isModifierOnly: isModifierOnly, isSearchEditing: isEditing, shortcutHasCommandModifier: hasCommand)
     }
 

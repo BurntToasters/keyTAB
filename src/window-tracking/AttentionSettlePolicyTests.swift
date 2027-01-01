@@ -8,12 +8,12 @@ final class AttentionSettlePolicyTests: XCTestCase {
 
     private func offer(_ pid: pid_t, _ wid: CGWindowID, _ sequence: UInt64 = 1) -> SemanticAttentionOffer {
         SemanticAttentionOffer(process: ProcessGeneration(pid: pid, generation: 1), wid: wid,
-            sequence: IngressSequence(rawValue: sequence))
+            sequence: IngressSequence(rawValue: sequence), requestedBy: nil)
     }
 
     private func committedWindows(_ windows: [CGWindowID], spacedBy interval: TimeInterval,
                                   inputAge: TimeInterval) -> [CGWindowID] {
-        var policy = AttentionSettlePolicy()
+        var policy = SettleSession()
         var scheduled: (deadline: TimeInterval, token: IngressSequence)?
         var commits = [CGWindowID]()
         let settle = AttentionSettlePolicy.settle(recentInputAge: inputAge)
@@ -38,7 +38,7 @@ final class AttentionSettlePolicyTests: XCTestCase {
     /// offer token every member of the run commits when its own timer fires, which is the bug the settle
     /// exists to prevent.
     func testASupersededTimerCommitsNothing() {
-        var policy = AttentionSettlePolicy()
+        var policy = SettleSession()
         let first = policy.offer(offer(chrome, 1), now: 0)
         _ = policy.offer(offer(chrome, 2, 2), now: 0.029)
         XCTAssertNil(policy.fire(pid: chrome, token: first.token),
@@ -48,7 +48,7 @@ final class AttentionSettlePolicyTests: XCTestCase {
     /// The deadline follows the LAST answer. Anchored to the first, a run would commit 60ms after it began —
     /// mid-burst, on a window the user never landed on.
     func testTheDeadlineIsPushedBackByEachAnswer() {
-        var policy = AttentionSettlePolicy()
+        var policy = SettleSession()
         XCTAssertEqual(policy.offer(offer(chrome, 1), now: 0).deadline,
                        AttentionSettlePolicy.userSettle, accuracy: 0.0001)
         XCTAssertEqual(policy.offer(offer(chrome, 2, 2), now: 0.029).deadline,
@@ -57,7 +57,7 @@ final class AttentionSettlePolicyTests: XCTestCase {
 
     /// One answer with nothing behind it is not a burst: it commits, unchanged.
     func testAQuietAnswerCommitsItself() {
-        var policy = AttentionSettlePolicy()
+        var policy = SettleSession()
         let token = policy.offer(offer(chrome, 7), now: 10).token
         XCTAssertEqual(policy.fire(pid: chrome, token: token)?.wid, 7)
         XCTAssertNil(policy.fire(pid: chrome, token: token), "the answer committed twice")
@@ -66,7 +66,7 @@ final class AttentionSettlePolicyTests: XCTestCase {
     /// Two apps holding different facts is the normal state, not a conflict — so a talkative app must not
     /// hold up a quiet one's answer.
     func testTwoAppsSettleIndependently() {
-        var policy = AttentionSettlePolicy()
+        var policy = SettleSession()
         let finderToken = policy.offer(offer(finder, 100), now: 0).token
         _ = policy.offer(offer(chrome, 1), now: 0.01)
         _ = policy.offer(offer(chrome, 2, 2), now: 0.02)
@@ -76,7 +76,7 @@ final class AttentionSettlePolicyTests: XCTestCase {
 
     /// A pending answer names a window of a process that has gone. A reused pid must not inherit it.
     func testAProcessExitDropsItsPendingAnswer() {
-        var policy = AttentionSettlePolicy()
+        var policy = SettleSession()
         let token = policy.offer(offer(chrome, 1), now: 0).token
         policy.forget(pid: chrome)
         XCTAssertNil(policy.fire(pid: chrome, token: token))
@@ -104,4 +104,25 @@ final class AttentionSettlePolicyTests: XCTestCase {
     func testSeparateProgrammaticSwitchesKeepBothVisits() {
         XCTAssertEqual(committedWindows([1, 2], spacedBy: 0.55, inputAge: .infinity), [1, 2])
     }
+}
+
+struct SettleSession {
+    private var driver = AttentionDriver()
+    private var offers = [IngressSequence: SemanticAttentionOffer]()
+
+    mutating func offer(_ input: SemanticAttentionOffer, now: TimeInterval, settle: TimeInterval = AttentionSettlePolicy.userSettle)
+        -> (deadline: TimeInterval, token: IngressSequence) {
+        let context = AttentionDriver.Context(generation: { .init(pid: $0, generation: 1) }, representativeOf: { $0 }, frontmostPid: { nil })
+        let next = driver.offerSemantic(pid: input.process.pid, wid: input.wid, context: context)!
+        let scheduled = AttentionSettlePolicy.Scheduled(next, delay: settle, now: DispatchTime(uptimeNanoseconds: 1 + UInt64(now * 1e9)))
+        offers[next.sequence] = next
+        return (Double(scheduled.deadline.uptimeNanoseconds - 1) / 1e9, next.sequence)
+    }
+
+    mutating func fire(pid: pid_t, token: IngressSequence) -> SemanticAttentionOffer? {
+        guard let next = offers[token], next.process.pid == pid, driver.beginResolution(next) else { return nil }
+        return next
+    }
+
+    mutating func forget(pid: pid_t) { driver.processExited(.init(pid: pid, generation: 1)) }
 }

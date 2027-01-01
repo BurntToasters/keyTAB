@@ -13,11 +13,10 @@ final class WindowFilterResolverTests: XCTestCase {
     private func ws(isPhantom: Bool = false, isWindowlessApp: Bool = false, isFullscreen: Bool = false,
                     isMinimized: Bool = false, isTabbed: Bool = false, isHeldVisibleForTab: Bool = false,
                     isOnAllSpaces: Bool = false, spaceIds: [UInt64] = [], title: String = "Title") -> WindowState {
-        WindowState(id: "w", isPhantom: isPhantom, isWindowlessApp: isWindowlessApp,
+        WindowState(isPhantom: isPhantom, isWindowlessApp: isWindowlessApp,
                     isFullscreen: isFullscreen, isMinimized: isMinimized, isTabbed: isTabbed,
                     isHeldVisibleForTab: isHeldVisibleForTab,
-                    isOnAllSpaces: isOnAllSpaces, spaceIds: spaceIds, spaceIndexes: [],
-                    lastFocusOrder: 0, creationOrder: 0, title: title)
+                    spaceIds: spaceIds, title: title)
     }
 
     private func appState(pid: pid_t = 0, bundleIdentifier: String? = nil, appIsHidden: Bool = false) -> ApplicationState {
@@ -340,5 +339,44 @@ final class WindowFilterResolverTests: XCTestCase {
     func testPhantomBeatsWindowlessShow() {
         XCTAssertFalse(WindowFilterResolver.shouldShow(ws(isPhantom: true, isWindowlessApp: true), appState(),
                                                        hideWindowless: false, isOnPreferredScreen: true))
+    }
+}
+
+private extension WindowFilterResolver {
+    static func shouldShow(_ s: WindowState, _ app: ApplicationState,
+                           onlyFrontmostApp: Bool = false,
+                           excludeFrontmostApp: Bool = false,
+                           onlyUnderCursor: Bool = false,
+                           onlyAppUnderCursor: Bool = false,
+                           hideHidden: Bool = false,
+                           hideWindowless: Bool = false,
+                           hideFullscreen: Bool = false,
+                           hideMinimized: Bool = false,
+                           onlyVisibleSpaces: Bool = false,
+                           onlyNonVisibleSpaces: Bool = false,
+                           onlyPreferredScreen: Bool = false,
+                           separateTabs: Bool = false,
+                           frontmostPid: pid_t? = nil,
+                           pidUnderCursor: pid_t? = nil,
+                           visibleSpaceIds: [UInt64] = [],
+                           exceptions: [ExceptionEntry] = [],
+                           isOnPreferredScreen: @autoclosure () -> Bool,
+                           isUnderCursor: @autoclosure () -> Bool = false) -> Bool {
+        var filter = Self()
+        if onlyFrontmostApp { filter.scope = .active(frontmostPid) }
+        if excludeFrontmostApp, let frontmostPid { filter.scope = .excluding(frontmostPid) }
+        if onlyUnderCursor { filter.scope = .underCursor(.zero) }
+        if onlyAppUnderCursor { filter.scope = .appUnderCursor(Lookup(pidUnderCursor)) }
+        if hideHidden { filter.showHiddenWindows = .hide }
+        if hideWindowless { filter.showWindowlessApps = .hide }
+        if hideFullscreen { filter.showFullscreenWindows = .hide }
+        if hideMinimized { filter.showMinimizedWindows = .hide }
+        if onlyVisibleSpaces { filter.spacesToShow = .visible }
+        if onlyNonVisibleSpaces { filter.spacesToShow = .nonVisible }
+        if onlyPreferredScreen { filter.screensToShow = .showingKeyTab }
+        if separateTabs { filter.groupTabs = .separateWindows }
+        filter.visibleSpaceIds = visibleSpaceIds
+        filter.exceptions = ExceptionMatcher(.init(exceptions))
+        return filter.shouldShow(s, app, isOnPreferredScreen: isOnPreferredScreen()) { _ in isUnderCursor() }
     }
 }

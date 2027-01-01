@@ -11,7 +11,7 @@ function read(relative) {
 
 test("formerly gated settings remain ordinary persistent preferences", () => {
   const preferences = read("src/preferences/Preferences.swift");
-  for (const setting of ["searchShortcut", "appearanceStyle", "appearanceSize", "appearanceTheme", "titleTruncation", "appearanceStyleOverride", "appearanceSizeOverride", "appearanceThemeOverride"]) assert.ok(preferences.includes(setting), `${setting} is missing`);
+  for (const setting of ["searchShortcut", "appearanceStyle", "appearanceSize", "appearanceTheme", "titleTruncation", "AppearanceOverride.appearanceStyle.key(index)", "AppearanceOverride.appearanceSize.key(index)", "AppearanceOverride.appearanceTheme.key(index)"]) assert.ok(preferences.includes(setting), `${setting} is missing`);
   assert.doesNotMatch(preferences, /license|trial|paywall|purchase|upgrade/i);
 });
 
@@ -37,7 +37,7 @@ test("runtime branding scan flags AltTab in Swift string literals but not in com
     'let b = "see AltTab" // comment',
     'let url = "https://example.com" + "AltTab"',
     'let c = "a \\"quoted\\" AltTab"',
-    'NSTextField(wrappingLabelWithString: "KeyTab is a modified fork of AltTab v11.11.0 by Louis Pontoise")',
+    'NSTextField(wrappingLabelWithString: "KeyTab is a modified fork of AltTab v11.13.0 by Louis Pontoise")',
   ].join("\n");
   assert.deepEqual(swiftRuntimeBrandingLines(source), [1, 5, 6, 7]);
 });

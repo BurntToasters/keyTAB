@@ -14,14 +14,6 @@ extension NSImage {
     }
 }
 
-// Stub so SwitcherSession.swift's Preview-frame cache compiles in the test target. The real enum
-// lives in LightImageView.swift (not in the test target); the session only stores and returns
-// values, so mirroring the cases without the helper methods is enough.
-enum CALayerContents {
-    case cgImage(CGImage?)
-    case pixelBuffer(CVPixelBuffer?)
-}
-
 // Test-target reimplementation of `SettingsSearchIndex`'s inline-registration API. The production
 // type lives in the app target but its `sheetSearchableStrings(forButtonAction:)` references the
 // sheet classes + AppearanceTab/ControlsTab selectors, which would drag the whole settings window
@@ -60,7 +52,7 @@ enum SettingsSearchIndex {
         }
     }
 
-    static func registerTarget(_ target: SettingsSearchHighlightTarget?) {
+    static func registerTarget(for view: NSView, _ target: SettingsSearchHighlightTarget?) {
         guard let target, let current else { return }
         current.targets.append(target)
     }
@@ -103,29 +95,6 @@ extension NSColor {
     class var tableHoverColor: NSColor { .selectedControlColor }
 }
 
-extension NSView {
-    func addOrUpdateConstraint(_ anchor: NSLayoutDimension, _ constant: CGFloat) {
-        if let constraint = (constraints.first { $0.firstAnchor == anchor && $0.secondAnchor == nil }) {
-            constraint.constant = constant
-        } else {
-            anchor.constraint(equalToConstant: constant).isActive = true
-        }
-    }
-
-    func observeWindowKeyChanges(replacing previous: [NSObjectProtocol], _ onChange: @escaping () -> Void) -> [NSObjectProtocol] {
-        previous.forEach { NotificationCenter.default.removeObserver($0) }
-        guard let window else { return [] }
-        return [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { _ in onChange() }
-        }
-    }
-}
-
-enum SearchKeyResult {
-    case handled
-    case passToField
-    case passToShortcuts
-}
 
 class TilesViewMock {
     var isSearchEditing = false
@@ -141,6 +110,7 @@ class App {
     class AppMock {
         var tilesPanel = TilesPanelMock()
     }
+    static func previousWindowShortcutWithRepeatingKey() { ShortcutActions.execute("previousWindowShortcut") }
     static let app = AppMock()
     static let bundleIdentifier = "run.rosie.keytab"
     static let version = "1.0.0"
@@ -176,50 +146,48 @@ class ControlsTab {
     // 2. nextWindowShortcut/nextWindowShortcut2 are stored RAW (⇥, `) while production stores
     //    them COMBINED with their hold (⌥⇥, ⌥`).
     static let defaultShortcuts = [
-        "holdShortcut": ATShortcut(Shortcut(keyEquivalent: "⌥")!, "holdShortcut", .global, .up, 0),
-        "holdShortcut2": ATShortcut(Shortcut(keyEquivalent: "⌥")!, "holdShortcut2", .global, .up, 1),
-        "holdShortcut3": ATShortcut(Shortcut(keyEquivalent: "⌥")!, "holdShortcut3", .global, .up, 2),
-        "nextWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "⇥")!, "nextWindowShortcut", .global, .down),
-        "nextWindowShortcut2": ATShortcut(Shortcut(keyEquivalent: "`")!, "nextWindowShortcut2", .global, .down),
-        "→": ATShortcut(Shortcut(keyEquivalent: "→")!, "→", .local, .down),
-        "←": ATShortcut(Shortcut(keyEquivalent: "←")!, "←", .local, .down),
-        "↑": ATShortcut(Shortcut(keyEquivalent: "↑")!, "↑", .local, .down),
-        "↓": ATShortcut(Shortcut(keyEquivalent: "↓")!, "↓", .local, .down),
-//        "vimCycleRight": ATShortcut(Shortcut(keyEquivalent: "l")!, "vimCycleRight", .local, .down),
-//        "vimCycleLeft": ATShortcut(Shortcut(keyEquivalent: "h")!, "vimCycleLeft", .local, .down),
-//        "vimCycleUp": ATShortcut(Shortcut(keyEquivalent: "k")!, "vimCycleUp", .local, .down),
-//        "vimCycleDown": ATShortcut(Shortcut(keyEquivalent: "j")!, "vimCycleDown", .local, .down),
-        "focusWindowShortcut": ATShortcut(Shortcut(keyEquivalent: " ")!, "focusWindowShortcut", .local, .down),
-        "previousWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "⇧")!, "previousWindowShortcut", .local, .down),
-        "cancelShortcut": ATShortcut(Shortcut(keyEquivalent: "⎋")!, "cancelShortcut", .local, .down),
-        "searchShortcut": ATShortcut(Shortcut(keyEquivalent: "s")!, "searchShortcut", .local, .down),
-        "closeWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "w")!, "closeWindowShortcut", .local, .down),
-        "minDeminWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "m")!, "minDeminWindowShortcut", .local, .down),
-        "toggleFullscreenWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "f")!, "toggleFullscreenWindowShortcut", .local, .down),
-        "quitAppShortcut": ATShortcut(Shortcut(keyEquivalent: "q")!, "quitAppShortcut", .local, .down),
-        "hideShowAppShortcut": ATShortcut(Shortcut(keyEquivalent: "h")!, "hideShowAppShortcut", .local, .down),
+        "holdShortcut": ATShortcut(Shortcut(keyEquivalent: "⌥")!, "holdShortcut"),
+        "holdShortcut2": ATShortcut(Shortcut(keyEquivalent: "⌥")!, "holdShortcut2"),
+        "holdShortcut3": ATShortcut(Shortcut(keyEquivalent: "⌥")!, "holdShortcut3"),
+        "nextWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "⇥")!, "nextWindowShortcut"),
+        "nextWindowShortcut2": ATShortcut(Shortcut(keyEquivalent: "`")!, "nextWindowShortcut2"),
+        "→": ATShortcut(Shortcut(keyEquivalent: "→")!, "→"),
+        "←": ATShortcut(Shortcut(keyEquivalent: "←")!, "←"),
+        "↑": ATShortcut(Shortcut(keyEquivalent: "↑")!, "↑"),
+        "↓": ATShortcut(Shortcut(keyEquivalent: "↓")!, "↓"),
+//        "vimCycleRight": ATShortcut(Shortcut(keyEquivalent: "l")!, "vimCycleRight"),
+//        "vimCycleLeft": ATShortcut(Shortcut(keyEquivalent: "h")!, "vimCycleLeft"),
+//        "vimCycleUp": ATShortcut(Shortcut(keyEquivalent: "k")!, "vimCycleUp"),
+//        "vimCycleDown": ATShortcut(Shortcut(keyEquivalent: "j")!, "vimCycleDown"),
+        "focusWindowShortcut": ATShortcut(Shortcut(keyEquivalent: " ")!, "focusWindowShortcut"),
+        "previousWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "⇧")!, "previousWindowShortcut"),
+        "cancelShortcut": ATShortcut(Shortcut(keyEquivalent: "⎋")!, "cancelShortcut"),
+        "searchShortcut": ATShortcut(Shortcut(keyEquivalent: "s")!, "searchShortcut"),
+        "closeWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "w")!, "closeWindowShortcut"),
+        "minDeminWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "m")!, "minDeminWindowShortcut"),
+        "toggleFullscreenWindowShortcut": ATShortcut(Shortcut(keyEquivalent: "f")!, "toggleFullscreenWindowShortcut"),
+        "quitAppShortcut": ATShortcut(Shortcut(keyEquivalent: "q")!, "quitAppShortcut"),
+        "hideShowAppShortcut": ATShortcut(Shortcut(keyEquivalent: "h")!, "hideShowAppShortcut"),
     ]
     static var shortcuts = defaultShortcuts
 
-    static func executeAction(_ action: String) {
+    static func executeAction(_ action: String, pressedAt: DispatchTime? = nil) {
         shortcutsActionsTriggered.append(action)
         if let session = SwitcherSession.current, session.selectedTarget != nil {
-            if action == "previousWindowShortcut" { session.selectedTarget = "previous" }
-            if action == "nextWindowShortcut" { session.selectedTarget = "next" }
+            if action == "previousWindowShortcut" { session.select(index: 0, id: "previous", from: .keyboard) }
+            if action == "nextWindowShortcut" { session.select(index: 0, id: "next", from: .keyboard) }
         }
         if action.starts(with: "holdShortcut") {
-            SwitcherSession.current = nil
+            if let target = SwitcherSession.current?.selectedTarget { focusedTargets.append(target) }
+            SwitcherSession.current?.close()
         }
         if action.starts(with: "nextWindowShortcut") {
-            let session = SwitcherSession.current ?? {
-                let new = SwitcherSession()
-                SwitcherSession.current = new
-                return new
-            }()
-            session.shortcutIndex = Preferences.nameToIndex(action)
+            guard let slot = ShortcutSlot.bindings[action] else { return }
+            SwitcherSession.open(profile: slot.profile, pressedAt: pressedAt).session.changeProfile(to: slot.profile)
         }
     }
 
+    static var focusedTargets = [String]()
     static var shortcutsActionsTriggered: [String] = []
 }
 
@@ -232,12 +200,59 @@ enum ShortcutActions {
     }
 
     static func execute(_ id: String, pressedAt: DispatchTime? = nil) {
-        ControlsTab.executeAction(id)
+        ControlsTab.executeAction(id, pressedAt: pressedAt)
     }
 }
 
-class KeyRepeatTimer {
-    static func stopTimerForRepeatingKey(_ shortcutName: String) {
+// These OS boundaries are scoped to the production timer in the unit-test target.
+extension KeyRepeatTimer {
+    enum ProcessInfo {
+        static let processInfo = Clock()
+        final class Clock { var systemUptime: TimeInterval = 0 }
+    }
+
+    enum CGEventSource {
+        static var lastReadWasOnMain: Bool?
+        static var physicalTabDown = false
+        static var readDelay: TimeInterval = 0
+
+        static func keyState(_ source: CGEventSourceStateID, key: CGKeyCode) -> Bool {
+            lastReadWasOnMain = Thread.isMainThread
+            ProcessInfo.processInfo.systemUptime += readDelay
+            return physicalTabDown
+        }
+    }
+
+    enum BackgroundWork {
+        typealias RepeatQueue = DispatchQueue
+        static let repeatingKeyQueue = RepeatQueue(label: "test.repeat")
+    }
+
+    enum DispatchSource {
+        static func makeTimerSource(queue: DispatchQueue) -> TestRepeatSource { TestRepeatSource(queue: queue) }
+    }
+
+    final class TestRepeatSource {
+        let queue: DispatchQueue
+        init(queue: DispatchQueue) { self.queue = queue }
+        var handler: (() -> Void)?
+        func setEventHandler(handler: @escaping () -> Void) { self.handler = handler }
+        struct Deadline {
+            var seconds: TimeInterval
+            static func now() -> Self { Self(seconds: ProcessInfo.processInfo.systemUptime) }
+            static func + (start: Self, delay: Double) -> Self { Self(seconds: start.seconds + delay) }
+        }
+
+        var deadline: Deadline?
+        private(set) var active = false
+        func schedule(deadline: Deadline, leeway: DispatchTimeInterval) { self.deadline = deadline }
+        func resume() { active = true }
+        func suspend() { active = false }
+    }
+
+    enum Preferences {
+        static let store = Preferences.self
+        static func globalString(_ key: String) -> String? { nil }
     }
 }
 
@@ -251,8 +266,6 @@ class Logger {
 class Preferences {
     static var shortcutStyle: ShortcutStylePreference = .focusOnRelease
     static var holdShortcut = ["⌥", "⌥", "⌥"]
-    static let minShortcutCount = 1
-    static let maxShortcutCount = 9
     // Matches `defaultShortcuts` (3 hold slots: holdShortcut / holdShortcut2 / holdShortcut3).
     static var shortcutCount = 3
 
@@ -270,13 +283,11 @@ class Preferences {
     }
 }
 
-enum ShortcutStylePreference: CaseIterable {
-    case focusOnRelease
-    case doNothingOnRelease
-    case searchOnRelease
-}
 
 class ModifierFlags {
+    static func sampleCombined(verifyKeys: Bool, _ completion: @escaping (HoldModifierSample) -> Void) {
+        completion(.init(session: current, hardware: current, optionAndTabUp: false))
+    }
     static var current: NSEvent.ModifierFlags = []
 }
 
@@ -300,4 +311,19 @@ enum TestDefaults {
         let plist = NSHomeDirectory() + "/Library/Preferences/\(suiteName).plist"
         try? FileManager.default.removeItem(atPath: plist)
     }
+}
+
+extension FocusIntentPolicy {
+    mutating func request(wid: CGWindowID, pid: pid_t, now: TimeInterval, origin: WindowIdentity? = nil) -> FocusGeneration {
+        request(target: .init(process: .init(pid: pid, generation: 1), wid: wid), now: now,
+                firstRanked: origin, frontPid: origin?.process.pid)
+    }
+
+    mutating func heardBack(pid: pid_t) {
+        if let generation = awaitedGeneration(from: pid, window: nil, now: 0.2) { heardBack(pid: pid, for: generation) }
+    }
+}
+
+extension Collection {
+    subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil }
 }

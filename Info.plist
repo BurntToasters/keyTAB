@@ -40,6 +40,12 @@
 	<!-- ===== Sparkle (auto-update framework — reads these directly from the bundle) ===== -->
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_PUBLIC_KEY)</string>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
+	<key>SUEnableJavaScript</key>
+	<false/>
 	<key>SUEnableAutomaticChecks</key>
 	<string>true</string>
 	<key>SUEnableSystemProfiling</key>

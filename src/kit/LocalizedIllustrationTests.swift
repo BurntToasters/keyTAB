@@ -89,8 +89,8 @@ final class LocalizedIllustrationTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let scene: [String: Any] = ["version": 1, "paths": [], "gradients": [], "scenes": ["label": ["root": 0, "size": [100, 60]]],
-            "nodes": [["children": [1]], ["text": "Aa", "x": 10, "y": 45, "fontSize": 40, "fill": [0, 0, 0, 1], "darkFill": [1, 0, 0, 1]]]]
+        let scene: [String: Any] = ["version": 1, "paths": [], "gradients": [], "scenes": ["label": ["root": 1, "size": [100, 60]]],
+            "nodes": [["text": "Aa", "x": 10, "y": 45, "fontSize": 40, "fill": [0, 0, 0, 1], "darkFill": [1, 0, 0, 1]], ["children": [0]]]]
         try PropertyListSerialization.data(fromPropertyList: scene, format: .binary, options: 0)
             .write(to: directory.appendingPathComponent("scenes.plist"))
         let labels = try IllustrationDrawer(directory: directory)

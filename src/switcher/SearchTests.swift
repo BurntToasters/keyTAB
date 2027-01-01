@@ -5,7 +5,7 @@ final class SearchTests: XCTestCase {
     // MARK: - Helpers
 
     private func match(_ query: String, _ text: String) -> MatchResult? {
-        SearchTestable.tierMatch(query: query, text: text)
+        WindowSearch.tierMatch(query: SearchQuery(query), text: text)
     }
 
     private func tier(_ query: String, _ text: String) -> Int? {
@@ -219,6 +219,17 @@ final class SearchTests: XCTestCase {
     func testUppercaseQueryBoostsCaseExact() throws {
         XCTAssertGreaterThan(score("Chrome", "ChromeOS"), score("Chrome", "chromeos"))
         XCTAssertGreaterThan(score("Ch", "Chrome"), score("Ch", "chrome"))
+    }
+
+    func testSharedQueryPreservesCaseAndHighlightOffsetsAcrossTitles() throws {
+        let upper = SearchQuery(" É d")
+        let lower = SearchQuery(" é d")
+        let titles = ["Éditeur", "éditeur", "Mon Éditeur"]
+        let matches = try titles.map { try XCTUnwrap(WindowSearch.tierMatch(query: upper, text: $0)) }
+        XCTAssertEqual(matches.map { $0.span }, [0..<2, 0..<2, 4..<6])
+        XCTAssertGreaterThan(matches[0].score, matches[1].score)
+        let lowerScores = try titles.map { try XCTUnwrap(WindowSearch.tierMatch(query: lower, text: $0)).score }
+        XCTAssertEqual(lowerScores[0], lowerScores[1])
     }
 
     func testCaseBonusNeverCrossesTierGap() throws {
@@ -449,10 +460,10 @@ final class SearchTests: XCTestCase {
     // MARK: - damerauLevenshtein primitive
 
     func testDLEdits() throws {
-        XCTAssertEqual(SearchTestable.damerauLevenshtein(Array("kitten"), Array("kitten"), k: 2), 0)
-        XCTAssertEqual(SearchTestable.damerauLevenshtein(Array("tokio"), Array("tokyo"), k: 1), 1)
-        XCTAssertEqual(SearchTestable.damerauLevenshtein(Array("tkyo"), Array("tokyo"), k: 1), 1) // transposition
-        XCTAssertNil(SearchTestable.damerauLevenshtein(Array("abcd"), Array("efgh"), k: 1))
+        XCTAssertEqual(WindowSearch.damerauLevenshtein(Array("kitten"), Array("kitten"), k: 2), 0)
+        XCTAssertEqual(WindowSearch.damerauLevenshtein(Array("tokio"), Array("tokyo"), k: 1), 1)
+        XCTAssertEqual(WindowSearch.damerauLevenshtein(Array("tkyo"), Array("tokyo"), k: 1), 1) // transposition
+        XCTAssertNil(WindowSearch.damerauLevenshtein(Array("abcd"), Array("efgh"), k: 1))
     }
 
 }

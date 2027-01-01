@@ -11,27 +11,121 @@ final class WindowEventReducerSpaceTests: XCTestCase {
     private static let widB: CGWindowID = 5002
 
     private func window(_ wid: CGWindowID, spaceId: UInt64, order: Int) -> TrackedWindow {
-        TrackedWindow(id: "wid-\(wid)", wid: wid, pid: Self.pid, title: "w\(wid)",
+        TrackedWindow(key: .init(wid: wid, pid: Self.pid), title: "w\(wid)",
             size: CGSize(width: 1200, height: 800), position: CGPoint(x: 0, y: 40),
-            spaceIds: [spaceId], spaceIndexes: [Int(spaceId)], isOnAllSpaces: false, spaceIsBorrowed: false,
-            isFullscreen: false, isFullscreenMirrored: false, isMinimized: false, isMainWindow: false,
-            isWindowlessApp: false, cgsPhantomLatch: false, lastFocusOrder: order,
+            placement: SpacePlacement([spaceId], indexById: Dictionary(uniqueKeysWithValues: zip([spaceId], [Int(spaceId)]))),
+            fullscreen: .init(observed: false), isMinimized: false, isMainWindow: false,
+            cgsPhantomLatch: false, lastFocusOrder: order,
             creationOrder: order, hasThumbnail: true)
     }
 
     /// One window on each of two Spaces, sitting on Space 1 — the shape a Space switch acts on.
     private func state() -> TrackedWindowState {
         var s = TrackedWindowState()
-        s.windows = [window(Self.widA, spaceId: 1, order: 0), window(Self.widB, spaceId: 2, order: 1)]
-        s.apps[Self.pid] = TrackedApp(
-            state: ApplicationState(pid: Self.pid, bundleIdentifier: "com.apple.TextEdit",
-                                    localizedName: "TextEdit", isHidden: false),
-            isActive: true)
+        s.windows = TrackedWindows([window(Self.widA, spaceId: 1, order: 0), window(Self.widB, spaceId: 2, order: 1)])
+        s.apps[Self.pid] = ApplicationState(pid: Self.pid, bundleIdentifier: "com.apple.TextEdit",
+                                    localizedName: "TextEdit", isHidden: false)
         s.visibleSpaces = [1]
         s.currentSpaceId = 1
         s.spaceIndexById = [1: 1, 2: 2]
         s.frontmostPid = Self.pid
         return s
+    }
+
+    func testMergeUsesSimultaneousDeparturesOfUnequalStandaloneWindows() {
+        let arrived: CGWindowID = 5004
+        let leaving: [CGWindowID] = [5001, 5002, 5003]
+        let bar = TabGroupObservation.group(titles: ["Shell", "Shell", "Shell", "Shell"], token: 71)
+        for (lastDeparture, shouldGroup) in [(11.02, true), (11.6, false)] {
+            var s = state()
+            s.windows = TrackedWindows(leaving.enumerated().map { index, wid in
+                var existing = window(wid, spaceId: 1, order: index + 1)
+                existing.size = CGSize(width: 860 + 8 * index, height: 490)
+                existing.isOrderedIn = true
+                return existing
+            })
+            var newWindow = window(arrived, spaceId: 1, order: 0)
+            newWindow.size = CGSize(width: 877, height: 490)
+            newWindow.isOrderedIn = true
+            s.windows.insert(newWindow, at: 0)
+            s.now = 10.8
+            _ = WindowEventReducer.reduce(&s, .titleAndTabsRead(wid: arrived, tabGroup: bar,
+                reconcileTabs: true, changedSoFar: false))
+            for (wid, departure) in zip(leaving, [11, 11.01, lastDeparture]) {
+                _ = WindowEventReducer.reduce(&s, .windowOrderedOut(wid: wid, inSpaceTransition: false))
+                _ = WindowEventReducer.reduce(&s, .spaceMembershipChanged(wid: wid, spaceId: 1,
+                    added: false, now: departure, inSpaceTransition: false))
+            }
+            s.now = lastDeparture + 0.02
+            _ = WindowEventReducer.reduce(&s, .titleAndTabsRead(wid: arrived, tabGroup: bar,
+                reconcileTabs: true, changedSoFar: false))
+            let members = Set(s.groups.siblingWids(of: arrived) ?? [])
+            XCTAssertEqual(members, shouldGroup ? Set([arrived] + leaving) : [])
+        }
+    }
+
+    func testSwitchToIncorrectlyGroupedFinderTabKeepsTheOtherWindowVisible() {
+        let join: CGWindowID = 240, leave: CGWindowID = 242, other: CGWindowID = 245
+        let titles = Array(repeating: "Recents", count: 3)
+        for joinFirst in [true, false] {
+            var s = state()
+            s.windows = TrackedWindows([window(join, spaceId: 1, order: 2), window(leave, spaceId: 1, order: 0),
+                         window(other, spaceId: 1, order: 1)])
+            s.windows[0].placement = s.windows[0].placement.borrowed
+            s.windows[1].position = CGPoint(x: 0, y: 600)
+            for i in [1, 2] {
+                s.windows[i].tabGroupObservation = .group(titles: titles, token: i == 1 ? 840 : 864)
+                s.windows[i].tabCount = 3
+                s.windows[i].isOrderedIn = true
+            }
+            s.formGroup([other, join], representative: other, reason: "geometry")
+            for added in [joinFirst, !joinFirst] {
+                _ = WindowEventReducer.reduce(&s, .spaceMembershipChanged(wid: added ? join : leave, spaceId: 1,
+                    added: added, now: added == joinFirst ? 2 : 2.001, inSpaceTransition: false))
+                if !added { _ = WindowEventReducer.reduce(&s, .windowOrderedOut(wid: leave, inSpaceTransition: false)) }
+            }
+            _ = WindowEventReducer.reconcile(&s)
+            XCTAssertEqual(Set(s.groups.siblingWids(of: join) ?? []), [join, leave])
+            XCTAssertFalse(s.groups.isTabbed(other))
+        }
+    }
+
+    func testCoincidentSpaceChangesCannotOverrideTwoKnownTabBars() {
+        var s = state()
+        s.windows = TrackedWindows([window(100, spaceId: 1, order: 0), window(101, spaceId: 1, order: 1),
+                     window(102, spaceId: 1, order: 2)])
+        for i in s.windows.indices {
+            s.windows[i].tabGroupObservation = .group(titles: ["Recents", "Recents"], token: i == 0 ? 700 : 800)
+            s.windows[i].tabCount = 2
+            s.windows[i].isOrderedIn = i != 2
+        }
+        s.windows[2].placement = s.windows[2].placement.borrowed
+        s.formGroup([101, 102], representative: 101, reason: "fixture")
+        _ = WindowEventReducer.reduce(&s, .spaceMembershipChanged(wid: 100, spaceId: 1, added: false,
+            now: 2, inSpaceTransition: false))
+        _ = WindowEventReducer.reduce(&s, .spaceMembershipChanged(wid: 102, spaceId: 1, added: true,
+            now: 2.001, inSpaceTransition: false))
+        XCTAssertEqual(Set(s.groups.siblingWids(of: 102) ?? []), [101, 102])
+        XCTAssertNil(s.groups.groupId(of: 100))
+    }
+
+    func testEarlyTabBarReadKeepsThePreviousWindowSecondDuringTheSwitch() {
+        let join: CGWindowID = 109, leave: CGWindowID = 111, previous: CGWindowID = 114
+        let bar = TabGroupObservation.group(titles: ["Recents", "Recents"], token: 247)
+        var s = state()
+        s.windows = TrackedWindows([window(leave, spaceId: 1, order: 0), window(previous, spaceId: 1, order: 1),
+                     window(join, spaceId: 1, order: 2), window(115, spaceId: 1, order: 3)])
+        s.windows[3].isOrderedIn = true
+        s.windows[0].tabGroupObservation = bar
+        s.windows[1].isOrderedIn = true
+        s.windows[2].tabGroupObservation = bar
+        _ = WindowEventReducer.reduce(&s, .spaceMembershipChanged(wid: join, spaceId: 1, added: true,
+            now: 2, inSpaceTransition: false))
+        _ = WindowEventReducer.reduce(&s, .spaceMembershipChanged(wid: leave, spaceId: 1, added: false,
+            now: 2.001, inSpaceTransition: false))
+        XCTAssertEqual(s.window(join)?.lastFocusOrder, 0)
+        let targets = s.windows.filter { $0.wid != leave }.sorted { $0.lastFocusOrder < $1.lastFocusOrder }
+        XCTAssertEqual(targets.compactMap { $0.wid }, [join, previous, 115])
     }
 
     // MARK: - A. The leading edge is the topology read, and nothing else

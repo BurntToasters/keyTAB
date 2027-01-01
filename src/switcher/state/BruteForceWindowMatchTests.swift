@@ -20,7 +20,7 @@ final class BruteForceWindowMatchTests: XCTestCase {
             reads.append(index)
             return ids[index]
         }
-        XCTAssertEqual(matches, [1: 2, 3: 4])
+        XCTAssertEqual(matches.requested, [1: 2, 3: 4])
         XCTAssertEqual(reads, [0, 1, 2, 3, 4])
     }
 

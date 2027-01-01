@@ -19,6 +19,11 @@ import Cocoa
 // open at their default size rather than the one they were last left at, and no text field keeps a blinking
 // caret.
 enum QaSurfaces {
+    static func prepareAlert(_ alert: NSAlert) {
+        guard currentId?.hasPrefix("alert.") == true, Preferences.qaPristine else { return }
+        QaSheetAnimation.disable(on: alert.window)
+    }
+
     struct Info: Codable {
         let id: String
     }
@@ -199,7 +204,7 @@ enum QaSurfaces {
         if !keepSettings { SettingsWindow.qaDiscard() }
         let windows: [NSWindow?] = [AboutWindow.shared, PermissionsWindow.shared]
         windows.compactMap { $0 }.filter { $0.isVisible }.forEach { $0.close() }
-        PermissionsWindow.qaForcedStatus = nil
+        PermissionsWindow.qaForceMissing = false
         current = nil
     }
 
@@ -233,21 +238,15 @@ enum QaSurfaces {
     }
 
     private static func sheetSurfaces() -> [Surface] {
-        let sheets: [(String, () -> Void)] = [
-            ("customize-style", { AppearanceTab.showCustomizeStyleSheet() }),
-            ("animations", { AppearanceTab.showAnimationsSheet() }),
-            ("shortcuts-when-active", { ControlsTab.showShortcutsSettings() }),
-            ("additional-controls", { ControlsTab.showAdditionalControlsSettings() }),
-        ]
-        return sheets.map { name, show in
-            Surface(id: "sheet.\(name)", inSettings: true) {
+        SettingsSheet.allCases.map { sheet in
+            Surface(id: "sheet.\(sheet.rawValue)", inSettings: true) {
                 _ = settings(nil)
-                show()
+                SettingsWindow.shared?.link(sheet).open()
                 return Target(windows: { [SettingsWindow.shared?.attachedSheet].compactMap { $0 } })
             }
         } + [Surface(id: "popover.hide-status-icons-info", inSettings: true) {
             _ = settings(nil)
-            AppearanceTab.showCustomizeStyleSheet()
+            SettingsWindow.shared?.link(.style).open()
             hoverInfoButton(in: SettingsWindow.shared?.attachedSheet)
             return Target()
         }]
@@ -328,7 +327,7 @@ enum QaSurfaces {
 
     /// Every permission check repaints the statuses, so "missing" is forced rather than set.
     private static func permissions(granted: Bool) -> Target {
-        PermissionsWindow.qaForcedStatus = granted ? nil : .notGranted
+        PermissionsWindow.qaForceMissing = !granted
         App.showPermissionsWindow()
         PermissionsWindow.updatePermissionViews()
         return target(PermissionsWindow.shared)
@@ -452,7 +451,7 @@ enum QaSurfaces {
     }
 
     private static func alignToBackingPixels(_ window: NSWindow) {
-        let scale = window.screen?.backingScaleFactor ?? NSScreen.preferred.backingScaleFactor
+        let scale = window.screen?.backingScaleFactor ?? NSScreen.preferred?.backingScaleFactor ?? window.backingScaleFactor
         guard scale > 0 else { return }
         let origin = window.frame.origin
         window.setFrameOrigin(NSPoint(x: (origin.x * scale).rounded() / scale,

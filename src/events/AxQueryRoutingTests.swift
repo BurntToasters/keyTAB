@@ -8,16 +8,16 @@ final class AxQueryRoutingTests: XCTestCase {
     // MARK: - Pool routing (queue selection)
 
     func testPoolFirstTryForResponsiveEvent() {
-        XCTAssertEqual(AxQueryRouting.pool(unresponsive: false, scan: false), .firstTry)
+        XCTAssertEqual(AxQuery.badges.pool(unresponsive: false), .firstTry)
     }
 
     func testPoolScanIsolatesBulkInventory() {
-        XCTAssertEqual(AxQueryRouting.pool(unresponsive: false, scan: true), .scan)
+        XCTAssertEqual(AxQuery.discoveries.pool(unresponsive: false), .scan)
     }
 
     func testPoolUnresponsiveQuarantinesToRetry() {
-        XCTAssertEqual(AxQueryRouting.pool(unresponsive: true, scan: false), .retry)
+        XCTAssertEqual(AxQuery.badges.pool(unresponsive: true), .retry)
         // unresponsive wins over scan — a beach-balling app's scan call must not clog the scan pool
-        XCTAssertEqual(AxQueryRouting.pool(unresponsive: true, scan: true), .retry)
+        XCTAssertEqual(AxQuery.discoveries.pool(unresponsive: true), .retry)
     }
 }

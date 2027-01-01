@@ -1,28 +1,30 @@
 import Foundation
 import CoreGraphics
 
-/// Names one focus request. Monotonic, so a later request is always the newer intent.
-struct FocusGeneration: RawRepresentable, Hashable, Comparable {
-    let rawValue: UInt64
-    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+struct FocusGeneration: Hashable {
+    let serial: UInt64
+    let target: WindowIdentity
 }
 
-/// **Whether a switch that reported success left another app's window over its target** (AltTab #6064). See "Verifying
-/// the result" in FocusIntentPolicySpecs.md.
 struct FocusOutcomePolicy {
     struct Surface {
         let wid: CGWindowID
         let pid: pid_t
         let layer: Int
         let bounds: CGRect
-        let alpha: Double
+        let alpha: Double?
+
+        var visible: Bool {
+            guard WindowNumber.isValid(wid), pid > 0, bounds.isUsableWindowFrame, let alpha else { return false }
+            return alpha.isFinite && alpha > 0
+        }
     }
 
-    /// Re-read at the execution boundary: a native click or Cmd-Tab does not create an KeyTab generation.
-    /// Unknown focus and work delayed more than a second are not grounds for moving another window.
+    // Native clicks and Cmd-Tab change focus without requesting another KeyTab switch.
     static func mayRaise(_ targetWid: CGWindowID, _ targetPid: pid_t, frontPid: pid_t?, focusedWid: CGWindowID?,
                          current: Bool, now: TimeInterval, deadline: TimeInterval) -> Bool {
-        current && now <= deadline && frontPid == targetPid && focusedWid == targetWid
+        current && WindowNumber.isValid(targetWid) && targetPid > 0 && now <= deadline &&
+            frontPid == targetPid && focusedWid == targetWid
     }
 
     static func needsRaise(_ targetWid: CGWindowID, _ targetPid: pid_t, _ frontPid: pid_t?, _ current: Bool,
@@ -30,87 +32,136 @@ struct FocusOutcomePolicy {
         guard current, frontPid == targetPid,
               let targetIndex = surfaces.firstIndex(where: { $0.wid == targetWid }) else { return false }
         let target = surfaces[targetIndex]
+        guard target.pid == targetPid, target.visible else { return false }
         return surfaces[..<targetIndex].contains {
-            $0.layer == 0 && $0.alpha > 0 && $0.pid != targetPid && $0.bounds.intersects(target.bounds)
+            $0.layer == 0 && $0.pid != targetPid && $0.visible && $0.bounds.intersects(target.bounds)
         }
     }
 }
 
-/// **Which of several in-flight focus operations may still touch the screen.**
-///
-/// `Window.focus()` puts the whole activate-key-raise sequence on the shared 4-wide
-/// `accessibilityCommandsQueue` and returns without waiting, so two quick alt-tabs are two concurrent
-/// operations that start in order and finish in any order. Only `_SLPSSetFrontProcessWithOptions` sets the
-/// front process; `makeKeyWindow` and `kAXRaiseAction` only move the z-order. When the older operation's
-/// z-order call lands after the newer one's front-switch, the menu bar names the new app while the old app's
-/// window sits on top.
-///
-/// Checking here before each step stops an operation blocked in the 1s AX messaging timeout from spending its
-/// AltTab #5586 retry budget on a target the user has left. But a z-order call is a post to another process and
-/// cannot be recalled, so a bail alone still leaves the screen wrong for an operation that already acted —
-/// hence the repair, which re-asserts the current intent. This is that rule as a pure function; `FocusIntents`
-/// holds it behind a lock and `Window.focus()` does the actual calls.
 struct FocusIntentPolicy {
-    /// The process-wide AX messaging timeout (`AXUIElement.globalMessagingTimeoutInSeconds`), which is the
-    /// longest a stale operation can plausibly have been blocked. Past it, the front the user is looking at is
-    /// more likely one they chose than one KeyTab owes them.
-    static let repairHorizon: TimeInterval = 1
-
-    struct Intent: Equatable {
-        let generation: FocusGeneration
-        let wid: CGWindowID
-        let pid: pid_t
-        let at: TimeInterval
+    static func crossesSpaces(from origin: UInt64, to spaces: [UInt64]) -> Bool {
+        guard origin != 0, origin != .max, !spaces.contains(origin) else { return false }
+        return spaces.contains { $0 != 0 && $0 != .max }
     }
 
-    private var nextGeneration = UInt64(1)
-    private(set) var current: Intent?
-    /// **The switch KeyTab has asked for and not yet heard about.** Once an operation has run, it reads the
-    /// app's focused window back (`readFocusedWindowAfterFocusing`); until that answer lands, what the app
-    /// would say about its focused window is about the window the user is LEAVING. Its one reader does not
-    /// write the order from the request either: attention refuses to reuse that previous answer on the
-    /// activation this focus provokes, and waits for the real one.
-    private var awaited: Intent?
-    /// When each live operation LAST moved the z-order — every such call reports, so the newest stamp is
-    /// the one the one-repair rule compares against. Absent means the operation bailed before touching
-    /// anything.
-    private var reorderedAt = [FocusGeneration: TimeInterval]()
-    /// When `current` was last re-asserted, so a second stale operation whose last touch predates it owes
-    /// nothing.
-    private var repairedAt: TimeInterval?
+    static func returningToSibling(_ wid: CGWindowID, _ pid: pid_t, frontPid: pid_t?, focusedWid: CGWindowID?) -> Bool {
+        guard let frontPid, let focusedWid else { return false }
+        return frontPid != pid && focusedWid != wid
+    }
 
-    /// A focus was asked for. It supersedes whatever was pending.
-    mutating func request(wid: CGWindowID, pid: pid_t, now: TimeInterval) -> FocusGeneration {
-        let generation = FocusGeneration(rawValue: nextGeneration)
+    // A foreign AX raise can take 1 s. Reasserting the switch after that may undo a native click.
+    static let repairHorizon: TimeInterval = 1
+
+    enum Departure: Equatable {
+        case origin(WindowIdentity), unranked(WindowIdentity)
+
+        var window: WindowIdentity {
+            switch self {
+            case .origin(let window), .unranked(let window): window
+            }
+        }
+    }
+
+    struct Intent {
+        let generation: FocusGeneration
+        let at: TimeInterval
+        var departure: Departure?
+        var modifier: (pid: pid_t, at: TimeInterval)?
+        enum Handoff {
+            case requested
+            case accepted
+            case dismissed(during: ClosedRange<TimeInterval>)
+            case answered
+        }
+
+        var handoff = Handoff.requested
+        var awaitingAnswer: Bool {
+            if case .answered = handoff { return false }
+            return true
+        }
+        var repairedAt: TimeInterval?
+        var target: WindowIdentity { generation.target }
+        var wid: CGWindowID { target.wid }
+        var pid: pid_t { target.process.pid }
+
+        func isRecent(_ now: TimeInterval) -> Bool {
+            (0...repairHorizon).contains(now - at)
+        }
+
+        // The receiving process can get the next modifier before its activation notification (SP-09).
+        func observedFront(_ frontPid: pid_t?, now: TimeInterval, pressedAt: TimeInterval? = nil) -> pid_t? {
+            guard isRecent(now), let departure, frontPid == departure.window.process.pid || frontPid == pid else { return frontPid }
+            let recipient = modifier.flatMap { $0.at <= (pressedAt ?? now) ? $0.pid : nil }
+            // AppKit can block in orderOut while the next shortcut arrives, before activation reaches the main loop.
+            if let pressedAt, case .dismissed(let dismissal) = handoff, dismissal.contains(pressedAt),
+               recipient == nil || recipient == departure.window.process.pid || recipient == getpid() { return pid }
+            return recipient ?? frontPid
+        }
+    }
+
+    private var nextGeneration: UInt64 = 1
+    private var current: Intent?
+    private var reorderedAt = [FocusGeneration: TimeInterval]()
+
+    mutating func request(target: WindowIdentity, now: TimeInterval, firstRanked: WindowIdentity?, frontPid: pid_t?,
+                          pressedAt: TimeInterval? = nil) -> FocusGeneration {
+        let generation = FocusGeneration(serial: nextGeneration, target: target)
         nextGeneration += 1
-        current = Intent(generation: generation, wid: wid, pid: pid, at: now)
-        awaited = current
-        repairedAt = nil
+        let front = current?.observedFront(frontPid, now: now, pressedAt: pressedAt) ?? frontPid
+        let departure: Departure?
+        if let current, current.pid == front, current.pid != target.process.pid, current.departure == .origin(target),
+           firstRanked == target, current.isRecent(now) {
+            departure = .unranked(current.target)
+        } else if let firstRanked, firstRanked.process.pid == front {
+            departure = .origin(firstRanked)
+        } else {
+            departure = nil
+        }
+        current = Intent(generation: generation, at: now, departure: departure)
         return generation
     }
 
-    /// The app answered where focus landed. Only the app the pending switch aimed at can answer for it, so a
-    /// read about anyone else leaves it waiting.
-    mutating func heardBack(pid: pid_t) {
-        guard awaited?.pid == pid else { return }
-        awaited = nil
+    mutating func modifierPressed(pid: pid_t, at: TimeInterval) {
+        guard let intent = current, intent.isRecent(at), at >= (intent.modifier?.at ?? intent.at) else { return }
+        current?.modifier = pid > 0 ? (pid, at) : nil
     }
 
-    /// Bounded by `repairHorizon`, like a repair and for the same reason: an operation that bailed before its
-    /// read never answers at all, and past that horizon what the app says is more likely the user's own doing.
+    func rapidReturn(frontPid: pid_t?, first: WindowIdentity?, now: TimeInterval, pressedAt: TimeInterval? = nil) -> WindowIdentity? {
+        guard let current, current.isRecent(now), case .unranked(let previous) = current.departure,
+              current.target == first, current.pid == current.observedFront(frontPid, now: now, pressedAt: pressedAt) else { return nil }
+        return previous
+    }
+
+    func returnWindow(frontPid: pid_t?, now: TimeInterval, pressedAt: TimeInterval? = nil) -> WindowIdentity? {
+        guard let current, current.isRecent(now), case .origin(let origin) = current.departure,
+              origin.process.pid != current.pid else { return nil }
+        let front = current.observedFront(frontPid, now: now, pressedAt: pressedAt)
+        if current.pid != front {
+            guard origin.process.pid == front, current.awaitingAnswer, let pressedAt,
+                  pressedAt < current.at, now - pressedAt < Self.repairHorizon else { return nil }
+        }
+        return origin
+    }
+
+    @discardableResult
+    mutating func heardBack(pid: pid_t, for generation: FocusGeneration) -> Bool {
+        guard current?.generation == generation, generation.target.process.pid == pid else { return false }
+        current?.handoff = .answered
+        return true
+    }
+
     func awaitedAnswer(now: TimeInterval) -> Intent? {
-        guard let awaited, now - awaited.at <= Self.repairHorizon else { return nil }
-        return awaited
+        guard let current, current.awaitingAnswer, current.isRecent(now) else { return nil }
+        return current
     }
 
-    /// **Is the read after a switch too early to believe?** The focus calls return before the app has moved its
-    /// key window, so a read that lands first names the window being LEFT, and believing it walks that window
-    /// up the order the way the activation's cached answer would. Measured in a macOS 27 VM (2026-10-04): the
-    /// read 7ms after the switch named Finder's previous window, Finder's own answer naming the target was
-    /// committed 240ms later, and the stale window was left second in the order, above the one the user came
-    /// from.
-    /// An answer naming another window of the awaited app is asked again; one that still names it after
-    /// `earlyAnswerRereads` is the truth, a switch that did not take (AltTab #6055).
+    func awaitedGeneration(from pid: pid_t, window wid: CGWindowID?, now: TimeInterval) -> FocusGeneration? {
+        guard let intent = awaitedAnswer(now: now), intent.pid == pid, wid == nil || intent.wid == wid else { return nil }
+        return intent.generation
+    }
+
+    // Finder still reported the previous window 7 ms after activation on macOS 27 (AltTab #6055).
     func answeredTooEarly(pid: pid_t, wid: CGWindowID?, attempt: Int, now: TimeInterval) -> Bool {
         guard let wid, attempt < Self.earlyAnswerRereads, let awaited = awaitedAnswer(now: now) else { return false }
         return awaited.pid == pid && awaited.wid != wid
@@ -119,159 +170,169 @@ struct FocusIntentPolicy {
     static let earlyAnswerRereads = 3
     static let earlyAnswerRereadDelay: TimeInterval = 0.1
 
-    /// **An app too busy to answer has not answered.** The focused-window read's 250ms cap expiring is
-    /// `.appUnresponsive`. Read as "no window", the switch would go unheard: the activation has already
-    /// deferred to this read, and a busy app that recovers posts no focus change. It propagates,
-    /// so `AXCallScheduler` asks again within its 60-second retry budget
-    /// (`testFocusedWindowReadPropagatesOnlyBusyErrors`). Any other failure is the app's answer: no window.
     static func focusedWindowAnswer<T>(_ read: () throws -> T?) throws -> T? {
         do { return try read() } catch AxError.appUnresponsive { throw AxError.appUnresponsive } catch { return nil }
     }
 
-    /// A focus that this policy cannot re-assert took over: `Window.focus()` also lands on KeyTab's own
-    /// window and on a windowless app, and neither is a wid this can front. Pending operations still have to
-    /// stop, so they are superseded with nothing to repair to.
-    mutating func supersede() {
-        current = nil
-        awaited = nil
-        repairedAt = nil
+    mutating func processExited(_ process: ProcessGeneration) {
+        if current?.target.process == process { supersede() }
+        if current?.departure?.window.process == process { current?.departure = nil }
+        if current?.modifier?.pid == process.pid { current?.modifier = nil }
     }
 
-    /// May the operation stamped `generation` run its next step?
-    func mayProceed(_ generation: FocusGeneration) -> Bool {
-        current?.generation == generation
+    mutating func windowClosed(_ window: WindowIdentity) {
+        if current?.target == window { supersede() }
+        if current?.departure?.window == window { current?.departure = nil }
     }
 
-    /// The operation stamped `generation` moved the target in the z-order, by fronting it, making it key, or
-    /// raising it. Only such an operation can owe a repair. Called after EVERY one of those calls, not just
-    /// the first: the raise can land a second after the front, and the one-repair rule below compares against
-    /// when the operation last touched anything.
-    mutating func noteReordered(_ generation: FocusGeneration, now: TimeInterval) {
+    mutating func supersede() { current = nil }
+
+    func mayProceed(_ generation: FocusGeneration) -> Bool { current?.generation == generation }
+
+    mutating func noteReordered(_ generation: FocusGeneration, now: TimeInterval, acceptedFocus: Bool = false) {
         reorderedAt[generation] = now
+        if acceptedFocus, current?.generation == generation, case .requested = current?.handoff {
+            current?.handoff = .accepted
+        }
     }
 
-    /// The operation stamped `generation`, which was focusing `wid`, is done. Returns the intent to
-    /// re-assert, or nil.
-    mutating func finish(_ generation: FocusGeneration, wid: CGWindowID, now: TimeInterval) -> Intent? {
-        guard let touchedAt = reorderedAt.removeValue(forKey: generation) else { return nil }
-        guard let current, current.generation != generation else { return nil }
-        guard current.wid != wid else { return nil }
-        guard now - current.at <= Self.repairHorizon else { return nil }
-        guard touchedAt > (repairedAt ?? -.greatestFiniteMagnitude) else { return nil }
-        repairedAt = now
-        return current
+    mutating func panelDismissed(from start: TimeInterval, through end: TimeInterval) {
+        guard let intent = current, case .accepted = intent.handoff,
+              intent.at <= start, start <= end, intent.isRecent(end) else { return }
+        current?.handoff = .dismissed(during: start...end)
+    }
+
+    // A front switch changes the menu bar, while a late AX raise can independently change the top window.
+    mutating func finish(_ generation: FocusGeneration, now: TimeInterval) -> Intent? {
+        guard let touchedAt = reorderedAt.removeValue(forKey: generation),
+              let intent = current, intent.target != generation.target, intent.isRecent(now),
+              touchedAt > (intent.repairedAt ?? -.greatestFiniteMagnitude) else { return nil }
+        current?.repairedAt = now
+        return intent
     }
 }
 
-/// The lock-holding shell around `FocusIntentPolicy`, since focus operations run on several queue workers at
-/// once. It branches on nothing: every decision is the policy's.
-class FocusIntents {
+final class FocusIntents {
     static let shared = FocusIntents()
-    private let lock = NSLock()
-    private var policy = FocusIntentPolicy()
+    private let policy = Locked(FocusIntentPolicy())
 
-    private func withPolicy<T>(_ body: (inout FocusIntentPolicy) -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return body(&policy)
+    // The input timestamp and both dismissal edges must agree even within
+    // one clock tick. systemUptime retains fractions of a nanosecond.
+    private static func seconds(_ time: DispatchTime = .now()) -> TimeInterval {
+        Double(time.uptimeNanoseconds) / 1_000_000_000
     }
 
-    func request(wid: CGWindowID, pid: pid_t) -> FocusGeneration {
-        withPolicy { $0.request(wid: wid, pid: pid, now: ProcessInfo.processInfo.systemUptime) }
+    func request(target: WindowIdentity, firstRanked: WindowIdentity?, frontPid: pid_t?, pressedAt: DispatchTime? = nil) -> FocusGeneration {
+        let press = pressedAt.map(Self.seconds)
+        return policy.withLock {
+            $0.request(target: target, now: Self.seconds(), firstRanked: firstRanked, frontPid: frontPid, pressedAt: press)
+        }
+    }
+
+    func modifierPressed(pid: pid_t, timestamp: UInt64) {
+        policy.withLock { $0.modifierPressed(pid: pid, at: Double(timestamp) / 1_000_000_000) }
+    }
+
+    func departure(frontPid: pid_t?, first: WindowIdentity?, pressedAt: DispatchTime?) -> FocusIntentPolicy.Departure? {
+        let press = pressedAt.map(Self.seconds)
+        let now = Self.seconds()
+        return policy.withLock { state in
+            if let rapid = state.rapidReturn(frontPid: frontPid, first: first, now: now, pressedAt: press) {
+                return .unranked(rapid)
+            }
+            return state.returnWindow(frontPid: frontPid, now: now, pressedAt: press).map(FocusIntentPolicy.Departure.origin)
+        }
+    }
+
+    func windowClosed(_ window: WindowIdentity) {
+        policy.withLock { $0.windowClosed(window) }
+    }
+
+    func processExited(_ process: ProcessGeneration) {
+        policy.withLock { $0.processExited(process) }
     }
 
     func supersede() {
-        withPolicy { $0.supersede() }
+        policy.withLock { $0.supersede() }
     }
 
     func mayProceed(_ generation: FocusGeneration) -> Bool {
-        withPolicy { $0.mayProceed(generation) }
+        policy.withLock { $0.mayProceed(generation) }
     }
 
-    func noteReordered(_ generation: FocusGeneration) {
-        withPolicy { $0.noteReordered(generation, now: ProcessInfo.processInfo.systemUptime) }
+    func noteReordered(_ generation: FocusGeneration, acceptedFocus: Bool = false) {
+        policy.withLock { $0.noteReordered(generation, now: Self.seconds(), acceptedFocus: acceptedFocus) }
     }
 
-    func finish(_ generation: FocusGeneration, wid: CGWindowID) -> FocusIntentPolicy.Intent? {
-        withPolicy { $0.finish(generation, wid: wid, now: ProcessInfo.processInfo.systemUptime) }
+    func panelDismissed(from start: DispatchTime) {
+        policy.withLock { $0.panelDismissed(from: Self.seconds(start), through: Self.seconds()) }
     }
 
-    func heardBack(pid: pid_t) {
-        withPolicy { $0.heardBack(pid: pid) }
+    func finish(_ generation: FocusGeneration) -> FocusIntentPolicy.Intent? {
+        policy.withLock { $0.finish(generation, now: Self.seconds()) }
+    }
+
+    func heardBack(pid: pid_t, for generation: FocusGeneration) -> Bool {
+        policy.withLock { $0.heardBack(pid: pid, for: generation) }
     }
 
     func answeredTooEarly(pid: pid_t, wid: CGWindowID?, attempt: Int) -> Bool {
-        withPolicy { $0.answeredTooEarly(pid: pid, wid: wid, attempt: attempt, now: ProcessInfo.processInfo.systemUptime) }
+        policy.withLock { $0.answeredTooEarly(pid: pid, wid: wid, attempt: attempt, now: Self.seconds()) }
     }
 
-    /// Is KeyTab still waiting to hear where its own switch into this app landed? See
-    /// `FocusIntentPolicy.awaited`.
     func isAwaitingAnswer(from pid: pid_t) -> Bool {
-        withPolicy { $0.awaitedAnswer(now: ProcessInfo.processInfo.systemUptime)?.pid == pid }
+        awaitedGeneration(from: pid, window: nil) != nil
+    }
+
+    func awaitedGeneration(from pid: pid_t, window wid: CGWindowID?) -> FocusGeneration? {
+        policy.withLock { $0.awaitedGeneration(from: pid, window: wid, now: Self.seconds()) }
     }
 
     #if DEBUG
-    private var holdVerificationForQa = false
-    private var heldVerificationForQa: (() -> Void)?
-
-    func holdNextVerificationForQa() {
-        lock.lock()
-        holdVerificationForQa = true
-        lock.unlock()
+    private enum Verification {
+        case ready, armed, held(() -> Void)
     }
 
-    /// Pose the covering window before the snapshot, without racing the production settle delay.
-    func deferVerificationForQa(_ verification: @escaping () -> Void) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard holdVerificationForQa else { return false }
-        holdVerificationForQa = false
-        heldVerificationForQa = verification
-        return true
+    private let verification = Locked(Verification.ready)
+    private let verificationDelay = Locked(0)
+    private let refusalArmed = Locked(false)
+
+    func holdNextVerificationForQa() { verification.snapshot = .armed }
+
+    func deferVerificationForQa(_ work: @escaping () -> Void) -> Bool {
+        verification.withLock {
+            guard case .armed = $0 else { return false }
+            $0 = .held(work)
+            return true
+        }
     }
 
     func resumeVerificationForQa() {
-        lock.lock()
-        let verification = heldVerificationForQa
-        heldVerificationForQa = nil
-        holdVerificationForQa = false
-        lock.unlock()
-        verification?()
+        let saved = verification.withLock { state in
+            defer { state = .ready }
+            return state
+        }
+        if case .held(let work) = saved { work() }
     }
 
-    private var verificationDelayForQa = 0
-
     func delayNextVerificationForQa(_ milliseconds: Int) {
-        lock.lock()
-        verificationDelayForQa = min(800, max(0, milliseconds))
-        lock.unlock()
+        verificationDelay.snapshot = min(800, max(0, milliseconds))
     }
 
     func consumeVerificationDelayForQa() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        let delay = verificationDelayForQa
-        verificationDelayForQa = 0
-        return delay
+        verificationDelay.withLock { delay in
+            defer { delay = 0 }
+            return delay
+        }
     }
 
-    private var refusalArmedForQa = false
-
-    /// **Fault injection (`--qa-refuse-next-focus`): the next focus operation makes none of its OS calls**, as
-    /// if macOS had refused the switch. That is the state AltTab #6055 is about, a switch KeyTab asked for and the OS
-    /// never carried out, and no app can be made to refuse one on demand.
-    func refuseNextForQa() {
-        lock.lock()
-        refusalArmedForQa = true
-        lock.unlock()
-    }
+    func refuseNextForQa() { refusalArmed.snapshot = true }
 
     func consumeRefusalForQa() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        let armed = refusalArmedForQa
-        refusalArmedForQa = false
-        return armed
+        refusalArmed.withLock { armed in
+            defer { armed = false }
+            return armed
+        }
     }
     #endif
 }

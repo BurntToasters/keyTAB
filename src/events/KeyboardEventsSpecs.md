@@ -12,8 +12,18 @@ the resulting actions.
 
 ## Behavior & edge cases
 
+- After Escape and a fresh shortcut press, earlier modifier changes delivered late only update
+  the hold state. They cannot act on the new selection or stop a held Tab from repeating.
+  The new hold release still commits exactly once (AltTab #6210, QA F-15, KeyRepeatGestureTests).
+- During Escape dismissal, the active HID tap must forward key releases through the same path as
+  presses. Only an Escape press can be absorbed. Three quick Tab presses after reopening must advance
+  three times and land on the selected window before the first frame (QA F-14).
+
 - The common flows (hold modifier → press next-window key → release) resolve to the expected
   summon/cycle/focus actions.
+- A modifier-only local action requires a fresh press of one of its own modifiers.
+  When Shift is held to open the switcher, M and Command-M each minimize once.
+  Releasing Command and M in either order must leave the selection alone (QA G-37 and G-39).
 - **Missing events**: when an expected event is dropped, the machine recovers where it safely can
   ("save the day") and otherwise degrades predictably ("can not save the day").
 - **Out-of-order events** are tolerated.
@@ -55,6 +65,11 @@ the resulting actions.
 `KeyboardEventsTests.swift` exercises these input sequences.
 
 - **testMostCommonSequence** — the canonical hold-modifier → next-window → release flow.
+- **testHoldingShiftDoesNotNavigateOnMinimizePressOrRelease** — Control-Shift-Tab followed by M minimizes once, without a previous-window action.
+- **testHoldingShiftDoesNotNavigateOnCommandReleaseAfterMinimize** — both release orders of Command-M keep the selection.
+- **testEveryModifierTransitionWhileChoosingAWindow** — all 64 single-key changes for each nonempty binding in a stay-open session. Duplicate flags, ordinary keys and their repeats cannot initiate navigation.
+- **testPreviousWindowRequiresAFreshModifierPress** — one step per Shift press, including after releasing another modifier or receiving duplicate flags.
+- **testCustomPreviousWindowOnlyMovesWhenCompletingItsModifiers** — either Control or Shift can complete a custom Control-Shift binding.
 - **testSecondMostCommonSequence** / **testSecondMostCommonSequenceVariation** — the next most common flows resolve correctly.
 - **testSequenceWithMissingEventAndWeCanSaveTheDay** — a dropped event the machine can recover from.
 - **testSequenceWithMissingEventAndWeCanNotSaveTheDay** — a dropped event it can't recover from → predictable degradation.

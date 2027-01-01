@@ -3,6 +3,77 @@ import XCTest
 /// Pins the WindowServer notification id→action map established empirically on macOS 26. A future macOS
 /// that renumbers these, or a refactor that drops a case, fails here.
 final class WsEventRoutingTests: XCTestCase {
+    func testOnlyRecentUnconfirmedActivationCanDelayAFilteredFrame() throws {
+        var check = FrontmostAppCheck()
+        let start = DispatchTime(uptimeNanoseconds: 1_000_000_000)
+        func deadline(_ ms: Int) -> DispatchTime? {
+            check.displayDeadline(filtersByActivation: true, now: start + .milliseconds(ms))
+        }
+        XCTAssertNil(deadline(0))
+        let request = try XCTUnwrap(check.begin(2, current: 1, window: 20, now: start))
+        XCTAssertNil(check.displayDeadline(filtersByActivation: false, now: start))
+        XCTAssertEqual(deadline(14), start + .milliseconds(60))
+        XCTAssertFalse(check.confirm(request, observed: 1))
+        XCTAssertEqual(deadline(37), start + .milliseconds(60))
+        XCTAssertNil(deadline(60))
+        _ = check.observedChange(to: 2)
+        XCTAssertNil(deadline(38))
+        _ = check.begin(1, current: 2, window: 10, now: start)
+        check.cancel()
+        XCTAssertNil(deadline(1))
+    }
+
+    func testFocusNotificationNeedsIndependentForegroundConfirmation() throws {
+        var check = FrontmostAppCheck()
+        XCTAssertNil(check.begin(1, current: 1, window: 10))
+        let first = try XCTUnwrap(check.begin(2, current: 1, window: 20))
+        XCTAssertNil(check.begin(2, current: 1, window: 20))
+        XCTAssertFalse(check.confirm(first, observed: 1))
+        let second = try XCTUnwrap(check.begin(2, current: 1, window: 20))
+        XCTAssertTrue(check.confirm(second, observed: 2))
+        XCTAssertFalse(check.confirm(second, observed: 2))
+    }
+
+    func testEarlierForegroundReadCannotOvertakeANewerFocusOrActivation() throws {
+        var check = FrontmostAppCheck()
+        let earlier = try XCTUnwrap(check.begin(2, current: 1, window: 20))
+        let other = try XCTUnwrap(check.begin(3, current: 1, window: 30))
+        let newest = try XCTUnwrap(check.begin(2, current: 1, window: 20))
+        XCTAssertFalse(check.confirm(earlier, observed: 2))
+        XCTAssertFalse(check.confirm(other, observed: 3))
+        check.cancel()
+        XCTAssertFalse(check.confirm(newest, observed: 2))
+        let leaving = try XCTUnwrap(check.begin(2, current: 1, window: 20))
+        XCTAssertNil(check.begin(1, current: 1, window: 10))
+        XCTAssertFalse(check.confirm(leaving, observed: 2))
+    }
+
+    func testWorkspaceChangeCanConfirmFocusAfterAnEarlyReadOfThePreviousApp() throws {
+        var check = FrontmostAppCheck()
+        let early = try XCTUnwrap(check.begin(2, current: 1, window: 20))
+        XCTAssertFalse(check.confirm(early, observed: 1))
+        XCTAssertTrue(check.observedChange(to: 2) === early)
+        XCTAssertNil(check.observedChange(to: 2))
+        let interrupted = try XCTUnwrap(check.begin(2, current: 1, window: 20))
+        XCTAssertFalse(check.confirm(interrupted, observed: nil))
+        XCTAssertNil(check.observedChange(to: 3))
+        XCTAssertNil(check.observedChange(to: 2))
+    }
+
+    func testWorkspaceChangeAndReadCanOnlyConfirmTheLatestWindowOnce() throws {
+        var check = FrontmostAppCheck()
+        let first = try XCTUnwrap(check.begin(2, current: 1, window: 20))
+        let latest = try XCTUnwrap(check.begin(2, current: 1, window: 21))
+        XCTAssertFalse(check.confirm(first, observed: 2))
+        XCTAssertTrue(check.observedChange(to: 2) === latest)
+        XCTAssertFalse(check.confirm(latest, observed: 2))
+        let back = try XCTUnwrap(check.begin(1, current: 2, window: 10))
+        XCTAssertTrue(check.confirm(back, observed: 1))
+        XCTAssertNil(check.observedChange(to: 1))
+        _ = check.begin(2, current: 1, window: 20)
+        check.cancel()
+        XCTAssertNil(check.observedChange(to: 2))
+    }
 
     // MARK: - A. Notification decoding
 
@@ -29,17 +100,20 @@ final class WsEventRoutingTests: XCTestCase {
     // MARK: - B. Action mapping
 
     func testActionForEachNotification() {
-        XCTAssertEqual(WsEventRouting.action(for: .windowCreated), .acquireAndDiscriminate)
-        XCTAssertEqual(WsEventRouting.action(for: .windowDestroyed), .remove)
-        XCTAssertEqual(WsEventRouting.action(for: .windowMoved), .updateGeometry)
-        XCTAssertEqual(WsEventRouting.action(for: .windowResized), .updateGeometry)
-        XCTAssertEqual(WsEventRouting.action(for: .windowFocused), .noteFocusEvent)
-        XCTAssertEqual(WsEventRouting.action(for: .windowOrderedIn), .refreshVisibility)
-        XCTAssertEqual(WsEventRouting.action(for: .windowOrderedOut), .refreshVisibility)
-        XCTAssertEqual(WsEventRouting.action(for: .windowAddedToSpace), .updateSpaceMembership)
-        XCTAssertEqual(WsEventRouting.action(for: .windowRemovedFromSpace), .updateSpaceMembership)
-        XCTAssertEqual(WsEventRouting.action(for: .spaceCurrentChanged), .spaceTransition)
-        XCTAssertEqual(WsEventRouting.action(for: .activeSpaceChanged), .spaceTransition)
+        func action(_ event: WsEventRouting.Notification) -> WsEventRouting.Action? {
+            [UInt32(7), 0, 8].withUnsafeBytes { WsEventRouting.decode(event.rawValue, from: $0) }
+        }
+        XCTAssertEqual(action(.windowCreated), .created(7))
+        XCTAssertEqual(action(.windowDestroyed), .destroyed(7))
+        XCTAssertEqual(action(.windowMoved), .geometry(7, resized: false))
+        XCTAssertEqual(action(.windowResized), .geometry(7, resized: true))
+        XCTAssertEqual(action(.windowFocused), .focused(7))
+        XCTAssertEqual(action(.windowOrderedIn), .orderedIn(7))
+        XCTAssertEqual(action(.windowOrderedOut), .orderedOut(7))
+        XCTAssertEqual(action(.windowAddedToSpace), .membership(8, space: 7, added: true))
+        XCTAssertEqual(action(.windowRemovedFromSpace), .membership(8, space: 7, added: false))
+        XCTAssertEqual(action(.spaceCurrentChanged), .currentSpaceChanged(7))
+        XCTAssertEqual(action(.activeSpaceChanged), .activeSpaceChanged(7))
     }
 
     // MARK: - C. Ingress coalescing
@@ -86,6 +160,7 @@ final class WsEventRoutingTests: XCTestCase {
     }
 
     private func event(_ notification: WsEventRouting.Notification, wid: UInt32, at: TimeInterval) -> WsEventIngress.Event {
-        WsEventIngress.Event(notification: notification, w0: wid, space: 0, widInSpace: 0, at: at)
+        let action = withUnsafeBytes(of: wid) { WsEventRouting.decode(notification.rawValue, from: $0)! }
+        return WsEventIngress.Event(action: action, at: at)
     }
 }

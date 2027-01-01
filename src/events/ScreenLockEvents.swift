@@ -1,10 +1,8 @@
 import Cocoa
 
-class ScreenLockEvents {
-    // Written on main (notifications + startup). Read on main by WindowThumbnails.refreshAsync,
-    // and cross-thread from the concurrent screenshotsQueue by the final capture guards — a benign
-    // Bool read, same as App.isTerminating / SwitcherSession.isActive in those closures.
-    static var isScreenLocked = false
+final class ScreenLockEvents {
+    private static let locked = Locked(false)
+    static var isScreenLocked: Bool { locked.snapshot }
 
     static func observe() {
         let dnc = DistributedNotificationCenter.default()
@@ -12,19 +10,22 @@ class ScreenLockEvents {
         dnc.addObserver(self, selector: #selector(handleUnlocked), name: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, suspensionBehavior: .deliverImmediately)
         // seed the state in case KeyTab (re)starts while already locked, so we don't capture-storm until the first unlock
         if let dict = CGSessionCopyCurrentDictionary() as? [String: Any] {
-            isScreenLocked = (dict["CGSSessionScreenIsLocked"] as? Bool) ?? false
+            locked.snapshot = (dict["CGSSessionScreenIsLocked"] as? Bool) ?? false
+            ScreenRecordingPermission.setLocked(locked.snapshot)
         }
     }
 
     @objc private static func handleLocked() {
         Logger.info { "" }
-        isScreenLocked = true
+        locked.snapshot = true
+        ScreenRecordingPermission.setLocked(true)
     }
 
     @objc private static func handleUnlocked() {
         Logger.info { "" }
-        isScreenLocked = false
-        AxObserverRegistry.shared.recoverAll(.unlock)
+        locked.snapshot = false
+        ScreenRecordingPermission.setLocked(false)
+        AxObserverRegistry.recoverAll(.unlock)
         // Whatever the OS reported while the screen was dark was measured on apps publishing zero windows;
         // re-enumerate now that they answer again, instead of waiting for the next summon's throttled pass
         // (AltTab #6021). Cheap: the same four passes a show already runs, behind the same throttle.

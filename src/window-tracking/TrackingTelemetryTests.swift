@@ -7,11 +7,12 @@ final class TrackingTelemetryTests: XCTestCase {
     /// has to be added here first, which is the point: the review is forced, not hoped for.
     private static let allowedKeys: Set<String> = [
         "v", "seq", "at", "kind", "source", "reason", "pid", "wid", "generation", "status",
-        "subtype", "count",
+        "subtype", "count", "recordLength",
     ]
 
     private func record(_ state: TrackingTelemetryState) -> TelemetryRecord {
-        state.ring.records.last!
+        var copy = state
+        return copy.drainRecords().last!
     }
 
     /// The same `Codable` path `--qa-telemetry` encodes its drain through, one record at a time so a test can
@@ -27,11 +28,24 @@ final class TrackingTelemetryTests: XCTestCase {
     /// Records carry a monotonic sequence that survives a drain, so batches stitch together.
     func testSequenceIsMonotonicAcrossDrains() {
         var state = TrackingTelemetryState()
-        state.recordSessionTapEvent(subtype: 9, pid: 1, wid: 2, decoded: true, at: 1)
+        state.recordSessionTapEvent(subtype: 9, target: SessionTapTarget(pid: 1, wid: 2), at: 1)
         XCTAssertEqual(state.drainRecords().map { $0.seq }, [1])
-        state.recordSessionTapEvent(subtype: 9, pid: 1, wid: 2, decoded: true, at: 2)
-        state.recordSessionTapEvent(subtype: 9, pid: 1, wid: 2, decoded: true, at: 3)
+        state.recordSessionTapEvent(subtype: 9, target: SessionTapTarget(pid: 1, wid: 2), at: 2)
+        state.recordSessionTapEvent(subtype: 9, target: SessionTapTarget(pid: 1, wid: 2), at: 3)
         XCTAssertEqual(state.drainRecords().map { $0.seq }, [2, 3])
+    }
+
+    func testDecodedClickReportsItsTargetAndLengthToQA() {
+        var state = TrackingTelemetryState()
+        for length: Int64? in [248, 288, 328, nil] {
+            state.recordSessionTapEvent(subtype: 9, target: SessionTapTarget(pid: 4, wid: 5), length: length, at: 1)
+            let event = record(state)
+            XCTAssertEqual(event.recordLength, length)
+            XCTAssertEqual(event.status, "decoded")
+            XCTAssertEqual(event.subtype, 9)
+            XCTAssertEqual(event.pid, 4)
+            XCTAssertEqual(event.wid, 5)
+        }
     }
 
     /// Unset fields are omitted from the encoding, so a record carries only what its own kind observed. A
@@ -39,8 +53,10 @@ final class TrackingTelemetryTests: XCTestCase {
     /// invented one.
     func testUnsetFieldsAreOmittedFromTheEncoding() {
         var state = TrackingTelemetryState()
-        state.recordSessionTapEvent(subtype: nil, pid: nil, wid: nil, decoded: false, at: 7)
+        state.recordSessionTapEvent(subtype: nil, target: nil, length: 328, at: 7)
         let json = String(decoding: try! JSONEncoder().encode(record(state)), as: UTF8.self)
+        XCTAssertTrue(json.contains("\"recordLength\":328"))
+        XCTAssertFalse(json.contains("\"subtype\""))
         XCTAssertFalse(json.contains("\"wid\""))
         XCTAssertFalse(json.contains("\"pid\""))
         XCTAssertTrue(json.contains("\"kind\":\"sessionTap\""))
@@ -53,7 +69,7 @@ final class TrackingTelemetryTests: XCTestCase {
         state.recordAttentionRefused(pid: 4, wid: 6, source: .annotatedSession, reason: "ineligible", at: 2)
         state.recordAxProvider(pid: 4, state: .healthy, observerGeneration: 1, attempts: 2,
             capabilities: [.mainWindowChanged], lastError: .cannotComplete, at: 3)
-        state.recordSessionTapEvent(subtype: 9, pid: 4, wid: 5, decoded: true, at: 4)
+        state.recordSessionTapEvent(subtype: 9, target: SessionTapTarget(pid: 4, wid: 5), length: 288, at: 4)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         for line in state.drainRecords().map({ String(decoding: try! encoder.encode($0), as: UTF8.self) }) {
@@ -69,18 +85,17 @@ final class TrackingTelemetryTests: XCTestCase {
 
     /// The ring is bounded: a burst nobody drains must not grow memory.
     func testRingDropsOldestBeyondCapacity() {
-        var state = TrackingTelemetryState()
-        state.ring.capacity = 3
+        var state = TrackingTelemetryState(capacity: 3)
         for i in 1...5 {
-            state.recordSessionTapEvent(subtype: 9, pid: 1, wid: UInt32(i), decoded: true, at: TimeInterval(i))
+            state.recordSessionTapEvent(subtype: 9, target: SessionTapTarget(pid: 1, wid: Int64(i)), at: TimeInterval(i))
         }
-        XCTAssertEqual(state.ring.records.map { $0.seq }, [3, 4, 5])
-        XCTAssertEqual(state.ring.droppedCount, 2)
+        XCTAssertEqual(state.drainRecords().map { $0.seq }, [3, 4, 5])
+        XCTAssertEqual(state.summary().recordsDropped, 2)
     }
 
     func testDrainEmptiesTheRing() {
         var state = TrackingTelemetryState()
-        state.recordSessionTapEvent(subtype: 9, pid: 1, wid: 2, decoded: true, at: 1)
+        state.recordSessionTapEvent(subtype: 9, target: SessionTapTarget(pid: 1, wid: 2), at: 1)
         XCTAssertEqual(state.drainRecords().count, 1)
         XCTAssertTrue(state.drainRecords().isEmpty)
     }
@@ -139,8 +154,8 @@ final class TrackingTelemetryTests: XCTestCase {
 
     func testTapCountsDecodedAndInvalidSeparately() {
         var state = TrackingTelemetryState()
-        state.recordSessionTapEvent(subtype: 9, pid: 1, wid: 2, decoded: true, at: 1)
-        state.recordSessionTapEvent(subtype: nil, pid: nil, wid: nil, decoded: false, at: 2)
+        state.recordSessionTapEvent(subtype: 9, target: SessionTapTarget(pid: 1, wid: 2), at: 1)
+        state.recordSessionTapEvent(subtype: nil, target: nil, at: 2)
         XCTAssertEqual(state.sessionTap.decodedCount, 1)
         XCTAssertEqual(state.sessionTap.invalidCount, 1)
         XCTAssertEqual(state.sessionTap.lastEventAt, 2)

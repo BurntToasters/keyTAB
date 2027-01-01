@@ -11,7 +11,7 @@ final class AxObserverHealthTests: XCTestCase {
     private func time(_ rawValue: UInt64) -> MonotonicTimestamp { MonotonicTimestamp(rawValue: rawValue) }
 
     private func state(_ processes: [ProcessGeneration] = []) -> AxObserverHealthState {
-        var state = AxObserverHealthState()
+        var state = AxObserverHealthState(permission: .granted)
         for process in processes { _ = AxObserverHealth.reduce(
             &state,
             .processStarted(process),
@@ -22,6 +22,11 @@ final class AxObserverHealthTests: XCTestCase {
 
     private func begin(_ state: inout AxObserverHealthState, _ process: ProcessGeneration,
                        _ capability: AxNotificationCapability = .focusedWindowChanged) -> UInt64 {
+        if case let .observerCreationStarted(generation) = AxObserverHealth.reduce(
+            &state, .beginObserverCreation(process, at: time(0)), policy: policy) {
+            _ = AxObserverHealth.reduce(&state, .observerCreationResult(process,
+                observerGeneration: generation, error: nil, at: time(0)), policy: policy)
+        }
         guard case let .subscriptionStarted(_, generation) = AxObserverHealth.reduce(
             &state, .beginSubscription(process, capability), policy: policy
         ) else { return 0 }
@@ -257,12 +262,27 @@ final class AxObserverHealthTests: XCTestCase {
         }
     }
 
+    func testOneRefusalWithFullAccessDoesNotDisableFocusForNewApps() {
+        var state = state([process])
+        let generation = begin(&state, process)
+        let refusal = AxObserverError.accessDenied(hasFullAccess: true)
+        XCTAssertEqual(complete(&state, process, generation, .focusedWindowChanged, .failed(refusal)),
+                       .retryScheduled(.focusedWindowChanged, at: time(10), sparse: false))
+        XCTAssertFalse(state.permission == .refused)
+        _ = AxObserverHealth.reduce(&state, .processStarted(other), policy: policy)
+        let otherGeneration = begin(&state, other)
+        XCTAssertNotEqual(otherGeneration, 0)
+        XCTAssertEqual(complete(&state, other, otherGeneration, .focusedWindowChanged, .success),
+                       .capabilitySubscribed(.focusedWindowChanged))
+    }
+
     func testApiDisabledGatesEveryPidUntilGlobalRecovery() {
         var state = state([process, other])
         let generation = begin(&state, process)
-        XCTAssertEqual(complete(&state, process, generation, .focusedWindowChanged, .failed(.apiDisabled)),
+        let refusal = AxObserverError.accessDenied(hasFullAccess: false)
+        XCTAssertEqual(complete(&state, process, generation, .focusedWindowChanged, .failed(refusal)),
                        .globalPermissionFailed)
-        XCTAssertTrue(state.hasGlobalPermissionFailure)
+        XCTAssertTrue(state.permission == .refused)
         XCTAssertEqual(state.entry(for: other)?.lifecycle, .globalPermissionFailure)
         XCTAssertEqual(AxObserverHealth.reduce(&state, .beginSubscription(other, .mainWindowChanged),
                                                policy: policy), .ignored(.globalPermissionFailure))
@@ -270,7 +290,7 @@ final class AxObserverHealthTests: XCTestCase {
             AxObserverHealth.reduce(&state, .globalPermissionRestored(at: time(20)), policy: policy),
             .globalRecoveryStarted([process, other])
         )
-        XCTAssertFalse(state.hasGlobalPermissionFailure)
+        XCTAssertFalse(state.permission == .refused)
         XCTAssertEqual(state.entry(for: process)?.observer, .absent)
         XCTAssertEqual(AxObserverHealth.reduce(&state,
             .beginObserverCreation(process, at: time(20)), policy: policy),
@@ -379,7 +399,7 @@ final class AxObserverHealthTests: XCTestCase {
     func testUnsupportedOptionalCapabilityLeavesTheProviderHealthy() {
         var s = state([process])
         for capability in [AxNotificationCapability.focusedWindowChanged, .mainWindowChanged] {
-            _ = AxObserverHealth.reduce(&s, .beginSubscription(process, capability), policy: policy)
+            _ = begin(&s, process, capability)
             _ = AxObserverHealth.reduce(&s, .subscriptionResult(process, observerGeneration: 1, capability,
                                                                 .success, at: time(1)), policy: policy)
         }
@@ -394,56 +414,52 @@ final class AxObserverHealthTests: XCTestCase {
 
     func testDestroyDeliveryOnlySuppressesTheMatchingWindowsNextProbe() {
         var correlation = AxDestroyCorrelation()
-        correlation.note(10, at: 1)
-        XCTAssertTrue(correlation.shouldProbe(11, at: 1.1))
-        XCTAssertFalse(correlation.shouldProbe(10, at: 1.2))
-        XCTAssertTrue(correlation.shouldProbe(10, at: 1.3), "the correlation is single-use")
+        correlation.note(at: 1)
+        var otherWindow = AxDestroyCorrelation()
+        XCTAssertTrue(otherWindow.shouldReviewOrderOut(.alive, at: 1.1))
+        XCTAssertFalse(correlation.shouldReviewOrderOut(.alive, at: 1.2))
+        XCTAssertTrue(correlation.shouldReviewOrderOut(.alive, at: 1.3), "the correlation is single-use")
     }
 
     func testStaleDestroyDeliveryDoesNotSuppressAProbe() {
         var correlation = AxDestroyCorrelation()
-        correlation.note(10, at: 1)
-        XCTAssertTrue(correlation.shouldProbe(10, at: 1 + AxDestroyCorrelation.horizon + 0.001))
+        correlation.note(at: 1)
+        XCTAssertTrue(correlation.shouldReviewOrderOut(.alive, at: 1 + AxDestroyCorrelation.horizon + 0.001))
     }
 
     func testAxNodeReplacementAlwaysKeepsTheWindow() {
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .foundReplacement, surfacePresent: false,
-            isTabbed: false, groupShrank: false, groupGone: false, axQueryCoversWindow: true, appHidden: false), .replacementFound)
+        XCTAssertEqual(resolution(.replacement(1), surface: .absent, trust: true), .present(1))
     }
 
     func testAxDestroyAndWindowServerAbsenceConfirmClose() {
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .noAnswer, surfacePresent: false,
-            isTabbed: true, groupShrank: false, groupGone: false, axQueryCoversWindow: false, appHidden: false), .confirmedClosed)
+        XCTAssertEqual(resolution(.unknown, surface: .absent, trust: true), .absent)
     }
 
     func testRetainedSurfaceDoesNotShieldSemanticClose() {
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .absent, surfacePresent: true,
-            isTabbed: false, groupShrank: false, groupGone: false, axQueryCoversWindow: true, appHidden: false), .confirmedClosed)
+        XCTAssertEqual(resolution(.absent(.coveredWindow), surface: .present, trust: true), .absent)
     }
 
     func testWholeTabGroupCloseConfirmsWhenNoPublishedWindowHostsTheGroup() {
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .absent, surfacePresent: true,
-            isTabbed: true, groupShrank: false, groupGone: true, axQueryCoversWindow: true, appHidden: false), .confirmedClosed)
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .noAnswer, surfacePresent: true,
-            isTabbed: true, groupShrank: false, groupGone: true, axQueryCoversWindow: true, appHidden: false), .inconclusive)
+        XCTAssertEqual(resolution(.absent(.noGroupHost), surface: .present, trust: true), .absent)
+        XCTAssertEqual(resolution(.unknown, surface: .present, trust: true), .unknown)
     }
 
     func testHiddenAppAbsenceRemainsPending() {
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .absent, surfacePresent: true,
-            isTabbed: false, groupShrank: false, groupGone: false, axQueryCoversWindow: true, appHidden: true), .inconclusive)
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .absent, surfacePresent: true,
-            isTabbed: true, groupShrank: true, groupGone: true, axQueryCoversWindow: true, appHidden: true), .inconclusive)
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .absent, surfacePresent: false,
-            isTabbed: false, groupShrank: false, groupGone: false, axQueryCoversWindow: true, appHidden: true), .confirmedClosed)
+        XCTAssertEqual(resolution(.absent(.coveredWindow), surface: .present, trust: false), .unknown)
+        XCTAssertEqual(resolution(.absent(.groupShrank), surface: .present, trust: false), .unknown)
+        XCTAssertEqual(resolution(.absent(.coveredWindow), surface: .absent, trust: false), .absent)
     }
 
     func testAmbiguousTabAndOutOfScopeAbsencesRemainPending() {
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .absent, surfacePresent: true,
-            isTabbed: true, groupShrank: false, groupGone: false, axQueryCoversWindow: true, appHidden: false), .inconclusive)
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .absent, surfacePresent: true,
-            isTabbed: false, groupShrank: false, groupGone: false, axQueryCoversWindow: false, appHidden: false), .inconclusive)
-        XCTAssertEqual(AxElementEndPolicy.decide(ax: .absent, surfacePresent: true,
-            isTabbed: true, groupShrank: true, groupGone: false, axQueryCoversWindow: true, appHidden: false), .confirmedClosed)
+        XCTAssertEqual(resolution(.absent(.unresolvedGroup), surface: .present, trust: true), .unknown)
+        XCTAssertEqual(resolution(.absent(.outOfScope), surface: .present, trust: true), .unknown)
+        XCTAssertEqual(resolution(.absent(.groupShrank), surface: .present, trust: true), .absent)
     }
 
+}
+
+private func resolution(_ publication: AxEndCheck<Int>.Publication, surface: AxEndCheck<Int>.Surface, trust: Bool) -> Lookup<Int>? {
+    var check = AxEndCheck<Int>()
+    _ = check.receive(.application(publication), trustOmissions: trust)
+    return check.receive(.server(surface), trustOmissions: trust)?.outcome
 }

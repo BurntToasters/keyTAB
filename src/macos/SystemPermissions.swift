@@ -1,129 +1,142 @@
 import Cocoa
 import notify
-import ScreenCaptureKit.SCShareableContent
+import ScreenCaptureKit
 
-// macOS has some privacy restrictions. The user needs to grant certain permissions, app by app, in System Preferences > Security & Privacy
-// There is no public API to observe permission changes. tccd posts the Darwin notification `com.apple.tcc.access.changed` right
-// after each write to its database, for any app and service, in both directions (measured on macOS 27: ~30ms after the toggle;
-// zero spontaneous posts while idle). `sandboxd` subscribes to it in its launchd plist, in copies from 2020 already. We re-read both
-// permissions on each post, coalesced while a check waits to start. A timed-out read gets three bounded retries; resolved checks do no background work.
-// We don't listen to the distributed `com.apple.accessibility.api`: System Settings posts it before tccd writes, see `AccessibilityPermission`.
-class SystemPermissions {
-    static var preStartupPermissionsPassed = false
+enum SystemPermissions {
+    static var preStartupPermissionsPassed: Bool { StartupRecovery.started }
     private static var notifyToken = NOTIFY_TOKEN_INVALID
+    private static var checks = PermissionChecks.idle
     private static var permissionRetry = PermissionCheckRetry()
-    private static let pendingCheckLock = NSLock()
-    private static var checkIsPending = false
+    private static var revocation = AccessibilityRevocation()
+
+    static var current: PermissionFlow {
+        PermissionFlow(accessibility: AccessibilityPermission.status, screenRecording: ScreenRecordingPermission.status)
+    }
 
     static func ensurePermissionsAreGranted() {
         #if DEBUG
         if QaLifecycle.enabled { checkPermissionsSoon(); return }
         #endif
-        notify_register_dispatch("com.apple.tcc.access.changed", &notifyToken, BackgroundWork.permissionsCheckQueue.strongUnderlyingQueue) { _ in
-            checkPermissionsSoon()
+        // tccd posts after every write (~30 ms on macOS 27). System Settings' distributed
+        // accessibility notification arrives before the write and can return the old grant.
+        notify_register_dispatch("com.apple.tcc.access.changed", &notifyToken, .main) { _ in
+            deliverOnMain { checkPermissionsSoon(afterSystemChange: true) }
         }
         checkPermissionsSoon()
     }
 
-    /// tccd posts once per write, so a burst of writes (a profile install, an app asking for several services) posts
-    /// as many times. A check that hasn't started yet will read the latest state anyway, so later requests join it.
-    /// The flag clears as the check starts: a write landing during the reads gets a check of its own.
-    static func checkPermissionsSoon() {
-        guard markCheckPending() else { return }
+    static func checkPermissionsSoon(afterSystemChange: Bool = false) {
+        precondition(Thread.isMainThread)
+        // On macOS 26, reading the grant at the revocation notification can still return the old value.
+        permissionRetry.begin(confirmGrant: afterSystemChange && ScreenRecordingPermission.status == .granted)
+        if checks.request() { readPermissions() }
+    }
+
+    private static func readPermissions() {
+        let skipped = Preferences.screenRecordingPermissionSkipped
+        #if DEBUG
+        if QaLifecycle.enabled {
+            let control = QaLifecycle.controlAccess
+            let recording: ScreenRecordingPermission.Reading = QaLifecycle.recordingGranted ? .granted() : (skipped ? .skipped : .denied)
+            DispatchQueue.main.async { publish(control, ProcessInfo.processInfo.systemUptime, recording) }
+            return
+        }
+        #endif
         BackgroundWork.permissionsCheckQueue.addOperation {
-            pendingCheckLock.lock()
-            checkIsPending = false
-            pendingCheckLock.unlock()
-            permissionRetry.begin()
-            checkPermissions()
+            let control = AccessibilityPermission.detect()
+            let checkedAt = ProcessInfo.processInfo.systemUptime
+            let recording = ScreenRecordingPermission.detect(skipped: skipped)
+            DispatchQueue.main.async { publish(control, checkedAt, recording) }
         }
     }
 
-    private static func markCheckPending() -> Bool {
-        pendingCheckLock.lock()
-        defer { pendingCheckLock.unlock() }
-        guard !checkIsPending else { return false }
-        checkIsPending = true
-        return true
-    }
-
-    private static func checkPermissions() {
-        AccessibilityPermission.update()
-        let recording = ScreenRecordingPermission.update()
-        retryUnknownPermissionCheck(recording == nil)
-        Logger.debug { "accessibility:\(AccessibilityPermission.status) screenRecording:\(ScreenRecordingPermission.status)" }
+    private static func publish(_ detected: AccessibilityPermission.Access?, _ checkedAt: TimeInterval,
+                                _ recording: ScreenRecordingPermission.Reading) {
+        precondition(Thread.isMainThread)
+        switch checks.finish() {
+        case .ignore: return
+        case .readAgain:
+            if case .denied = recording { ScreenRecordingPermission.update(.denied) }
+            return readPermissions()
+        case .publish: break
+        }
+        let control = AccessibilityPermission.update(detected)
+        ScreenRecordingPermission.update(recording)
+        var retry = permissionRetry.nextDelay(unknown: control == nil || recording.isUnknown,
+                                              granted: ScreenRecordingPermission.status == .granted)
         if !preStartupPermissionsPassed {
             checkPermissionsPreStartup()
         } else {
-            checkPermissionsPostStartup()
-        }
-        DispatchQueue.main.async {
-            Menubar.refreshPermissionCallout()
-            if PermissionsWindow.shared != nil {
-                PermissionsWindow.updatePermissionViews()
+            switch revocation.review(control, now: checkedAt) {
+            case .none: break
+            case .verify(let delay): retry = delay
+            case .restart: restartAfterRevocation()
             }
         }
+        if let retry { schedulePermissionCheck(after: retry) }
+        publishStatus()
     }
 
-    private static func retryUnknownPermissionCheck(_ unknown: Bool) {
-        guard let delay = permissionRetry.nextDelay(unknown: unknown) else { return }
+    fileprivate static func recordingDeclined() {
+        checks.supersedeCurrentRead()
+        publishStatus()
+    }
+
+    private static func publishStatus() {
+        Logger.debug { "accessibility:\(AccessibilityPermission.status) screenRecording:\(ScreenRecordingPermission.status)" }
+        Menubar.refreshPermissionCallout()
+        PermissionsWindow.updatePermissionViews()
+    }
+
+    private static func schedulePermissionCheck(after delay: TimeInterval) {
         let generation = permissionRetry.generation
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-            BackgroundWork.permissionsCheckQueue.addOperation {
-                guard permissionRetry.generation == generation else { return }
-                checkPermissions()
-            }
+            guard permissionRetry.generation == generation, checks.request() else { return }
+            readPermissions()
         }
     }
 
     private static func checkPermissionsPreStartup() {
         PermissionStartup(
-            isComplete: { PermissionFlow.isComplete(accessibility: AccessibilityPermission.status, screenRecording: ScreenRecordingPermission.status) },
+            isComplete: { current.isComplete && checks == .idle },
             hasStarted: { preStartupPermissionsPassed },
             enqueue: { DispatchQueue.main.async(execute: $0) },
-            start: {
-                preStartupPermissionsPassed = true
-                PermissionsWindow.shared?.close()
-                App.continueAppLaunchAfterPermissionsAreGranted()
-            },
+            start: { App.continueAppLaunchAfterPermissionsAreGranted() },
             showWindow: { App.showPermissionsWindow() },
-            checkAgain: { checkPermissionsSoon() }
+            checkAgain: { if checks == .idle { checkPermissionsSoon() } }
         ).check()
     }
 
-    private static func checkPermissionsPostStartup() {
-        if AccessibilityPermission.status == .notGranted {
+    private static func restartAfterRevocation() {
+        DispatchQueue.main.async {
+            guard checks == .idle, AccessibilityPermission.status == .notGranted else { return }
             Logger.error { "Accessibility permission revoked while KeyTab was running" }
-            DispatchQueue.main.async { StartupRecovery.failed("accessibility revoked") }
+            StartupRecovery.failed("accessibility revoked")
         }
     }
 
-    /// macOS shows a permission's prompt only while the app has no entry in that list. Once it has one, switched on or
-    /// off, the request returns without showing anything, so we open the pane instead. `TCCAccessPreflight` answers 2
-    /// while there is no entry, and 0 once there is, either way (measured on macOS 27).
-    static func promptOrOpenPane(_ service: String, _ paneUrl: String, _ prompt: @escaping () -> Void) {
+    // On macOS 27 both enabled and disabled entries return 0. Only an unlisted app can trigger the system prompt.
+    static func promptOrOpenPane(_ service: String, _ paneURL: String, _ prompt: @escaping () -> Void) {
+        #if DEBUG
+        if QaLifecycle.enabled {
+            QaLifecycle.recordPermissionRequest(service, prompt: QaLifecycle.entry(for: service) == .absent)
+            return
+        }
+        #endif
         BackgroundWork.permissionsCheckQueue.addOperation {
-            let neverAsked = hasNoEntry(service) ?? true
+            let entry = entry(for: service)
             DispatchQueue.main.async {
-                #if DEBUG
-                if QaLifecycle.enabled { QaLifecycle.recordPermissionRequest(service, prompt: neverAsked); return }
-                #endif
-                if neverAsked {
-                    prompt()
+                if entry == .present {
+                    NSWorkspace.shared.open(URL(string: paneURL)!)
                 } else {
-                    NSWorkspace.shared.open(URL(string: paneUrl)!)
+                    prompt()
                 }
             }
         }
     }
 
-    /// Whether the app has no entry in `service`'s list, or nil if TCC can't say. `TCCAccessPreflight` answers 2 while
-    /// there is no entry, and 0 once there is, switched on or off (measured on macOS 27).
-    static func hasNoEntry(_ service: String) -> Bool? {
-        #if DEBUG
-        if QaLifecycle.enabled { return QaLifecycle.permission(service == "kTCCServiceAccessibility" ? 2 : 3) }
-        #endif
-        return tccAccessPreflight.map { $0(service as CFString, nil) == 2 }
+    static func entry(for service: String) -> PermissionEntry {
+        PermissionEntry(tccAccessPreflight?(service as CFString, nil))
     }
 
     private typealias TCCAccessPreflight = @convention(c) (CFString, CFDictionary?) -> Int32
@@ -135,39 +148,81 @@ class SystemPermissions {
     }()
 }
 
-class AccessibilityPermission {
-    static var status = PermissionStatus.notGranted
+enum AccessibilityPermission {
+    enum Access: Int32 {
+        case ungranted = 20, partial, full
 
-    @discardableResult
-    static func update() -> PermissionStatus {
-        let previous = status
-        status = detect()
-        if previous == .notGranted, status == .granted, SystemPermissions.preStartupPermissionsPassed {
-            AxObserverRegistry.shared.accessibilityPermissionRestored()
+        static let checkArgument = "--check-control-access"
+
+        // After a scoped grant or removal, AX can keep the previous answer in the running app.
+        // Query from a fresh instance of the same signed executable on permission changes.
+        static func readFresh() -> Self? {
+            guard let executable = Bundle.main.executableURL else { return nil }
+            let check = Process()
+            check.executableURL = executable
+            check.arguments = [checkArgument]
+            let completed = DispatchSemaphore(value: 0)
+            check.terminationHandler = { _ in completed.signal() }
+            do { try check.run() } catch { return nil }
+            guard completed.wait(timeout: .now() + 3) == .success else {
+                if check.isRunning { check.terminate() }
+                return nil
+            }
+            guard check.terminationReason == .exit else { return nil }
+            return Self(rawValue: check.terminationStatus)
         }
+    }
+
+    private static let access = Locked<Access?>(nil)
+    static var status: AccessibilityStatus { access.snapshot == .full ? .granted : .notGranted }
+    // On macOS 27.3 silent checks cannot distinguish a missing entry from “No apps”.
+    // The latter can leave the app greyed out in the picker.
+    static var hasPartialAccess: Bool { access.snapshot == .partial }
+
+    static func update(_ detected: Access?) -> AccessibilityStatus? {
+        let previous = access.snapshot
+        guard let detected else {
+            if previous != .full { access.snapshot = nil }
+            return nil
+        }
+        access.snapshot = detected
+        if previous != .full, detected == .full { AxObserverRegistry.accessibilityGranted() }
         return status
     }
 
-    // `AXIsProcessTrusted` answers from an in-process cache, refreshed when the distributed `com.apple.accessibility.api`
-    // arrives. System Settings posts that notification before tccd writes the change, so the refresh can capture the old
-    // value, which then sticks until the next post (measured on macOS 27, in both directions). The private
-    // `TCCAccessCheckAuditToken` asks tccd each time (~10ms) and is already correct when `com.apple.tcc.access.changed`
-    // arrives. It's exported since at least macOS 10.11; we fall back to `AXIsProcessTrusted` if it's ever gone.
-    private static func detect() -> PermissionStatus {
-        #if DEBUG
-        if QaLifecycle.enabled { return QaLifecycle.permission(0) ? .granted : .notGranted }
-        #endif
+    static func detect() -> Access? {
+        if #available(macOS 27.3, *) { return Access.readFresh() }
+        // On earlier releases AX can cache the permission before tccd finishes its write.
         if let tccAccessCheckAuditToken {
-            return tccAccessCheckAuditToken("kTCCServiceAccessibility" as CFString, ownAuditToken, nil) ? .granted : .notGranted
+            return tccAccessCheckAuditToken("kTCCServiceAccessibility" as CFString, ownAuditToken, nil) ? .full : .ungranted
         }
-        return AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeRetainedValue(): false] as CFDictionary) ? .granted : .notGranted
+        return AXIsProcessTrustedWithOptions(nil) ? .full : .ungranted
     }
 
-    /// The macOS prompt, whose "Open System Settings" button adds KeyTab to the Accessibility list
-    /// (switched off) and opens the pane on it.
+    @available(macOS 27.3, *)
+    static func checkControlAccess() -> Access {
+        guard let allApplicationsOptions else { return .ungranted }
+        if AXIsProcessTrustedWithOptions(allApplicationsOptions) { return .full }
+        // An untargeted check also succeeds for one app set to Ask First. An empty
+        // “No apps” entry and an absent entry both return false and use the add guide.
+        return AXIsProcessTrustedWithOptions(nil) ? .partial : .ungranted
+    }
+
+    private static var allApplicationsOptions: CFDictionary? {
+        guard let key = SystemString.target.value, let all = SystemString.all.value else { return nil }
+        return [key: all] as CFDictionary
+    }
+
     static func request() {
+        if #available(macOS 27.3, *) {
+            #if DEBUG
+            if QaLifecycle.enabled { QaLifecycle.recordPermissionRequest("kTCCServiceAccessibility", prompt: false); return }
+            #endif
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+            return
+        }
         SystemPermissions.promptOrOpenPane("kTCCServiceAccessibility", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeRetainedValue(): true] as CFDictionary)
+            if let key = SystemString.prompt.value { _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary) }
         }
     }
 
@@ -189,68 +244,88 @@ class AccessibilityPermission {
     }()
 }
 
-class ScreenRecordingPermission {
-    static var status = PermissionStatus.notGranted
+enum ScreenRecordingPermission {
+    enum Reading {
+        case unknown, denied, skipped
+        case granted(cache: (() -> Void)? = nil)
 
-    @discardableResult
-    static func update() -> PermissionStatus? {
-        let detected = detect()
-        if let detected { status = detected }
-        return detected
+        var isUnknown: Bool {
+            if case .unknown = self { return true }
+            return false
+        }
     }
 
-    // `CGPreflightScreenCaptureAccess` and tccd's own checks keep answering "denied" after a mid-session grant, but
-    // WindowServer applies the change at once: other apps' window titles appear or vanish, and SCShareableContent works
-    // without a relaunch (measured on macOS 27). So titles are the cheap, silent read; SCShareableContent confirms when
-    // no other app has a titled window.
-    private static func detect() -> PermissionStatus? {
-        #if DEBUG
-        if QaLifecycle.enabled {
-            return QaLifecycle.permission(1) ? .granted : (Preferences.screenRecordingPermissionSkipped ? .skipped : .notGranted)
+    private static let access = Locked(RecordingAccess())
+    static var status: RecordingStatus { access.snapshot.observation ?? .notGranted }
+    static var permit: RecordingAccess.Permit? { access.snapshot.permit }
+
+    static func update(_ reading: Reading) {
+        let previous = permit
+        switch reading {
+        case .unknown: return
+        case .denied: access.withLock { $0.record(.notGranted) }
+        case .skipped: access.withLock { $0.record(.skipped) }
+        case .granted(let cache):
+            let needed = Preferences.recordingFeatures != nil
+            access.withLock {
+                $0.setNeeded(needed)
+                $0.record(.granted)
+            }
+            if permit != nil { cache?() }
         }
-        #endif
-        if otherAppsWindowTitlesAreVisible() {
-            return .granted
-        }
-        // The user opted out of the prompt (AltTab #5548), so we must not call isGrantedOnSomeDisplay(): it shows the system
-        // prompt when ungranted. The skip flag only downgrades .notGranted to .skipped to suppress nagging; it never
-        // masks a real grant (AltTab #5739). CGPreflightScreenCaptureAccess is frozen per-process, so it only covers the
-        // launch state; a later grant is seen through the titles above.
-        guard !Preferences.screenRecordingPermissionSkipped else {
-            return CGPreflightScreenCaptureAccess() ? .granted : .skipped
-        }
-        // No entry means not granted. Asking anyway shows the macOS prompt, which puts KeyTab back in the list the moment
-        // the user removes it. Prompting is the Grant button's job
-        if SystemPermissions.hasNoEntry("kTCCServiceScreenCapture") == true {
-            return .notGranted
-        }
-        return isGrantedOnSomeDisplay().map { $0 ? .granted : .notGranted }
+        if previous != nil, permit == nil { WindowThumbnails.discardCaptures() }
     }
 
-    /// Same prompt as `AccessibilityPermission.request()`, for the Screen Recording list.
+    static func captureDeclined(_ permit: RecordingAccess.Permit) {
+        DispatchQueue.main.async {
+            let skipped = Preferences.screenRecordingPermissionSkipped
+            guard access.withLock({ $0.decline(permit, skipped: skipped) }) else { return }
+            WindowThumbnails.discardCaptures()
+            SystemPermissions.recordingDeclined()
+        }
+    }
+
+    static func refreshCaptureDemand() {
+        let needed = Preferences.recordingFeatures != nil
+        let retired = access.withLock { access in
+            let previous = access.permit
+            access.setNeeded(needed)
+            return previous != nil && access.permit == nil
+        }
+        if retired { WindowThumbnails.discardCaptures() }
+    }
+
+    static func setLocked(_ locked: Bool) {
+        access.withLock { $0.setLocked(locked) }
+        if locked { WindowThumbnails.discardCaptures() }
+    }
+
+    static func detect(skipped: Bool) -> Reading {
+        // On macOS 27 preflight can stay frozen at launch. WindowServer changes title visibility
+        // on a live grant. Only normal windows count, since some system layers keep their titles.
+        if otherAppsWindowTitlesAreVisible() { return .granted() }
+        // Both discovery APIs can trigger a system prompt, including after the user removed KeyTab.
+        if skipped { return CGPreflightScreenCaptureAccess() ? .granted() : .skipped }
+        if SystemPermissions.entry(for: "kTCCServiceScreenCapture") == .absent { return .denied }
+        return checkWithSCShareableContent()
+    }
+
     static func request() {
         SystemPermissions.promptOrOpenPane("kTCCServiceScreenCapture", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             CGRequestScreenCaptureAccess()
         }
     }
 
-    /// The user chose "Continue without thumbnails". Recorded as a preference, which `detect()` then
-    /// reports as `.skipped` — enough for `PermissionFlow` to move past the step, and never enough
-    /// to mask a real grant that arrives later.
     static func waive() {
         Preferences.set("screenRecordingPermissionSkipped", "true")
         SystemPermissions.checkPermissionsSoon()
     }
 
-    /// The user changed their mind after skipping. The step turns live again, so the window offers to grant
-    /// or to skip once more.
     static func unwaive() {
         Preferences.remove("screenRecordingPermissionSkipped")
         SystemPermissions.checkPermissionsSoon()
     }
 
-    // Without the permission, WindowServer blanks the title of every normal window from another process. Some
-    // system windows on other layers keep theirs, hence the layer filter
     private static func otherAppsWindowTitlesAreVisible() -> Bool {
         let ownPid = ProcessInfo.processInfo.processIdentifier
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
@@ -261,35 +336,34 @@ class ScreenRecordingPermission {
         }
     }
 
-    // note: shows the system prompt if there's no permission
-    private static func isGrantedOnSomeDisplay() -> Bool? {
+    private static func checkWithSCShareableContent() -> Reading {
+        let revision = WindowCaptureScreenshots.revision
         return runWithTimeout { completion in
-            SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { shareableContent, error in
-                // this callback runs on a GCD queue, not on the thread that called getWithCompletionHandler
-                if let shareableContent, error == nil {
-                    BackgroundWork.screenshotsQueue.addOperation {
-                        WindowCaptureScreenshots.cachedSCWindows.withLock { $0 = shareableContent.windows }
-                    }
+            SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, error in
+                guard error == nil, let content else {
+                    completion(RecordingAccess.denied(error) ? .denied : .unknown)
+                    return
                 }
-                completion(error != nil ? false : (shareableContent != nil))
+                    let windows = WindowCaptureScreenshots.indexWindows(content.windows)
+                    completion(.granted { WindowCaptureScreenshots.cacheWindows(windows, since: revision) })
             }
         }
     }
 
-    private static func runWithTimeout(_ block: @escaping (@escaping (Bool) -> Void) -> Void) -> Bool? {
-        let semaphore = DispatchSemaphore(value: 0)
-        var result = false
+    private static func runWithTimeout(_ block: @escaping (@escaping (Reading) -> Void) -> Void) -> Reading {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        let completed = DispatchSemaphore(value: 0)
+        let answer = Locked(Reading.unknown)
         BackgroundWork.permissionsSystemCallsQueue.addOperation {
-            block { r in
-                result = r
-                semaphore.signal()
+            block { reading in
+                answer.snapshot = reading
+                completed.signal()
             }
         }
-        let timeoutResult = semaphore.wait(timeout: .now() + 6)
-        if timeoutResult == .timedOut {
+        guard completed.wait(timeout: .now() + 6) == .success else {
             Logger.error { "Screen-recording permission call timed out after 6s" }
-            return nil
+            return .unknown
         }
-        return result
+        return answer.snapshot
     }
 }

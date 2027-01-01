@@ -2,6 +2,12 @@ import ShortcutRecorder
 import XCTest
 
 final class KeyboardEventsUtilsTests: XCTestCase {
+    func testEscapeTapKeepsBothEdgesOfARapidKeyPressOnTheSamePath() {
+        let mask = KeyboardEventsTestable.escapeTapMask
+        let routed = [CGEventType.keyDown, .keyUp, .flagsChanged, .mouseMoved].filter { mask & (1 << $0.rawValue) != 0 }
+        XCTAssertEqual(routed, [.keyDown, .keyUp])
+    }
+
     // alt-down > tab-down > tab-up > alt-up
     func testMostCommonSequence() throws {
         resetState()
@@ -109,6 +115,24 @@ final class KeyboardEventsUtilsTests: XCTestCase {
         handleKeyboardEvent(KeyboardEventsTestable.globalShortcutsIds["nextWindowShortcut"], .down, nil, nil, false)
         XCTAssertEqual(ControlsTab.shortcutsActionsTriggered,
                        ["nextWindowShortcut", "holdShortcut", "nextWindowShortcut", "holdShortcut"])
+    }
+
+    func testReleaseBeforeReopeningCannotCommitTheNewSelection() throws {
+        resetState()
+        ModifierFlags.current = [.option]
+        handleKeyboardEvent(nil, nil, nil, [.option], false)
+        let oldRelease = ModifierReleaseLog.record([], timestamp: 100)
+        let newHold = ModifierReleaseLog.record(.option, timestamp: 200)
+        let tab = KeyboardEventsTestable.globalShortcutsIds["nextWindowShortcut"]
+        handleKeyboardEvent(tab, .down, nil, nil, false, nil, .init(pressedAt: .init(uptimeNanoseconds: 300), holdReleased: false))
+        handleKeyboardEvent(tab, .up, nil, nil, false)
+        handleModifierChange([], oldRelease)
+        handleModifierChange(.option, newHold)
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["nextWindowShortcut"])
+        XCTAssertTrue(SwitcherSession.isActive)
+        handleModifierChange([], ModifierReleaseLog.record([], timestamp: 400))
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["nextWindowShortcut", "holdShortcut"])
+        XCTAssertFalse(SwitcherSession.isActive)
     }
 
     func testRecordedReleaseSettlesTheSessionOpenedByItsDelayedHotkey() throws {
@@ -353,18 +377,10 @@ final class KeyboardEventsUtilsTests: XCTestCase {
         defer { ControlsTab.shortcuts = saved; resetState() }
         ControlsTab.shortcuts["nextWindowShortcut"] = try ATShortcut(
             XCTUnwrap(Shortcut(keyEquivalent: "⌥⇥")),
-            "nextWindowShortcut",
-            .global,
-            .down,
-            0
-        )
+            "nextWindowShortcut")
         ControlsTab.shortcuts["nextWindowShortcut2"] = try ATShortcut(
             XCTUnwrap(Shortcut(keyEquivalent: "⌥`")),
-            "nextWindowShortcut2",
-            .global,
-            .down,
-            1
-        )
+            "nextWindowShortcut2")
         resetState()
         ModifierFlags.current = [.option]
         handleKeyboardEvent(
@@ -424,7 +440,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
             handleKeyboardEvent(id, .up, nil, nil, false)
         }
         XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, Array(repeating: "nextWindowShortcut", count: 3))
-        let lastPress = try XCTUnwrap(SwitcherSession.current?.pendingReleaseKeyDown)
+        let lastPress = try XCTUnwrap(SwitcherSession.current?.pendingRelease?.sequence)
         expireSwitchPress(lastPress)
         XCTAssertEqual(ControlsTab.shortcutsActionsTriggered.last, "holdShortcut")
         XCTAssertNil(SwitcherSession.current)
@@ -456,7 +472,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
         XCTAssertNotNil(ModifierReleaseLog.recordKeyDown(48, [.option]))
         let pending = try XCTUnwrap(ModifierReleaseLog.recordKeyDown(48, [.option]))
         ModifierReleaseLog.record([])
-        XCTAssertEqual(ModifierReleaseLog.pressAwaitedByRelease(option, confirmed: true), pending)
+        XCTAssertEqual(ModifierReleaseLog.pressAwaitedByRelease(option, confirmed: true)?.sequence, pending)
         XCTAssertTrue(ModifierReleaseLog.forgetUnreported(pending))
         XCTAssertNil(ModifierReleaseLog.pressAwaitedByRelease(option, confirmed: true))
         XCTAssertFalse(ModifierReleaseLog.forgetUnreported(pending))
@@ -475,7 +491,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
 
     override func tearDown() {
         if let originalSwitch {
-            SwitcherSession.current = nil
+            SwitcherSession.current?.close()
             KeyboardEventsTestable.drainHotkeys()
             ControlsTab.shortcuts["nextWindowShortcut"] = originalSwitch
             resetState()
@@ -487,16 +503,15 @@ final class KeyboardEventsUtilsTests: XCTestCase {
     private func openForWindowCommands(since: UInt64 = 100) -> SwitcherSession {
         resetState()
         if originalSwitch == nil { originalSwitch = ControlsTab.shortcuts["nextWindowShortcut"] }
-        ControlsTab.shortcuts["nextWindowShortcut"] = ATShortcut(Shortcut(keyEquivalent: "⌥⇥")!, "nextWindowShortcut", .global, .down, 0)
+        ControlsTab.shortcuts["nextWindowShortcut"] = ATShortcut(Shortcut(keyEquivalent: "⌥⇥")!, "nextWindowShortcut")
         ModifierReleaseLog.setSwitchingChords([tabChord])
         ModifierFlags.current = held
         ModifierReleaseLog.record(held, timestamp: since)
         ModifierReleaseLog.recordKeyDown(48, held, timestamp: since)
         _ = ModifierReleaseLog.claimPress(tabChord, holdModifiers: UInt32(optionKey))
-        let session = SwitcherSession()
-        session.selectedTarget = "original"
-        SwitcherSession.current = session
-        ModifierReleaseLog.trackWindowCommands(in: session, since: since)
+        let session = SwitcherSession.open().session
+        session.select(index: 0, id: "original", from: .keyboard)
+        ModifierReleaseLog.trackHoldCommands(in: session, since: since)
         handleKeyboardEvent(nil, nil, nil, held, false)
         return session
     }
@@ -507,6 +522,136 @@ final class KeyboardEventsUtilsTests: XCTestCase {
         cg.timestamp = timestamp
         let event = try XCTUnwrap(NSEvent(cgEvent: cg))
         handleKeyboardEvent(nil, nil, code, flags, false, event)
+    }
+
+    private func changeModifiers(_ flags: NSEvent.ModifierFlags, at timestamp: UInt64) {
+        ModifierFlags.current = flags
+        handleModifierChange(flags, ModifierReleaseLog.record(flags, timestamp: timestamp))
+    }
+
+    func testHoldingShiftDoesNotNavigateOnMinimizePressOrRelease() throws {
+        try checkMinimizeWhileHoldingShift("m", extra: [])
+    }
+
+    func testHoldingShiftDoesNotNavigateOnCommandReleaseAfterMinimize() throws {
+        for releaseCommandFirst in [false, true] {
+            try checkMinimizeWhileHoldingShift("⌘m", extra: .command, releaseModifierFirst: releaseCommandFirst)
+        }
+    }
+
+    private func checkMinimizeWhileHoldingShift(_ key: String, extra: NSEvent.ModifierFlags, releaseModifierFirst: Bool = false) throws {
+        let saved = ControlsTab.shortcuts
+        let flags = ModifierFlags.current
+        defer {
+            resetState()
+            ControlsTab.shortcuts = saved
+            ModifierFlags.current = flags
+        }
+        ControlsTab.shortcuts = ControlsTab.defaultShortcuts
+        ControlsTab.shortcuts["holdShortcut"] = ATShortcut(Shortcut(keyEquivalent: "⌃⇧")!, "holdShortcut")
+        ControlsTab.shortcuts["nextWindowShortcut"] = ATShortcut(Shortcut(keyEquivalent: "⌃⇧⇥")!, "nextWindowShortcut")
+        let minimize = Shortcut(keyEquivalent: key)!
+        ControlsTab.shortcuts["minDeminWindowShortcut"] = ATShortcut(minimize, "minDeminWindowShortcut")
+        resetState()
+        let hold: NSEvent.ModifierFlags = [.control, .shift]
+        changeModifiers(hold, at: 100)
+        let tab = KeyboardEventsTestable.globalShortcutsIds["nextWindowShortcut"]
+        handleKeyboardEvent(tab, .down, nil, nil, false)
+        handleKeyboardEvent(tab, .up, nil, nil, false)
+        XCTAssertTrue(SwitcherSession.isActive)
+        ControlsTab.shortcutsActionsTriggered = []
+        let combined = hold.union(extra)
+        if !extra.isEmpty { changeModifiers(combined, at: 400) }
+        let m = minimize.carbonKeyCode
+        try postKey(m, flags: combined, at: 500)
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["minDeminWindowShortcut"])
+        if releaseModifierFirst { changeModifiers(hold, at: 550) }
+        let remaining = releaseModifierFirst ? hold : combined
+        let cg = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(m), keyDown: false))
+        cg.flags = CGEventFlags(rawValue: UInt64(remaining.rawValue))
+        cg.timestamp = 600
+        let release = try XCTUnwrap(NSEvent(cgEvent: cg))
+        handleKeyboardEvent(nil, nil, nil, remaining, false, release)
+        if remaining != hold { changeModifiers(hold, at: 700) }
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["minDeminWindowShortcut"])
+    }
+
+    func testEveryModifierTransitionWhileChoosingAWindow() {
+        let saved = ControlsTab.shortcuts
+        let flags = ModifierFlags.current
+        defer {
+            ControlsTab.shortcuts = saved
+            ModifierFlags.current = flags
+            resetState()
+        }
+        let id = "previousWindowShortcut"
+        let bits: [NSEvent.ModifierFlags] = [.control, .shift, .command, .option]
+        let states = bits.reduce([NSEvent.ModifierFlags()]) { sets, flag in sets + sets.map { $0.union(flag) } }
+        let hold = ATShortcut(Shortcut(keyEquivalent: "⌥")!, "holdShortcut")
+        var transitions = 0
+        for binding in states where !binding.isEmpty {
+            let key = Shortcut(code: .none, modifierFlags: binding, characters: nil, charactersIgnoringModifiers: nil)
+            ControlsTab.shortcuts = [hold.id: hold, id: ATShortcut(key, id)]
+            for before in states {
+                for bit in bits {
+                    resetState()
+                    Preferences.shortcutStyle = .doNothingOnRelease
+                    SwitcherSession.open()
+                    changeModifiers(before, at: 100)
+                    ControlsTab.shortcutsActionsTriggered = []
+                    let after = before.symmetricDifference(bit)
+                    let pressed = !before.contains(bit) && binding.contains(bit)
+                    let complete = after == binding || after == binding.union(held)
+                    changeModifiers(after, at: 200)
+                    let expected = pressed && complete ? [id] : []
+                    XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, expected, "\(binding): \(before) → \(after)")
+                    changeModifiers(after, at: 300)
+                    handleKeyboardEvent(nil, nil, 46, after, false)
+                    handleKeyboardEvent(nil, nil, 46, after, true)
+                    handleKeyboardEvent(nil, nil, nil, after, false)
+                    XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, expected, "repeated state \(after), binding \(binding)")
+                    transitions += 1
+                }
+            }
+        }
+        XCTAssertEqual(transitions, 15 * 64)
+    }
+
+    func testPreviousWindowRequiresAFreshModifierPress() {
+        let flags = ModifierFlags.current
+        defer { ModifierFlags.current = flags }
+        openForWindowCommands()
+        ControlsTab.shortcutsActionsTriggered = []
+        changeModifiers([held, .shift], at: 200)
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["previousWindowShortcut"])
+        changeModifiers([held, .shift, .command], at: 300)
+        changeModifiers([held, .shift], at: 400)
+        changeModifiers([held, .shift], at: 500)
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["previousWindowShortcut"])
+        changeModifiers(held, at: 600)
+        XCTAssertEqual(ControlsTab.shortcuts["previousWindowShortcut"]?.state, .up)
+        changeModifiers([held, .shift], at: 700)
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["previousWindowShortcut", "previousWindowShortcut"])
+    }
+
+    func testCustomPreviousWindowOnlyMovesWhenCompletingItsModifiers() {
+        let id = "previousWindowShortcut"
+        let original = ControlsTab.shortcuts[id]
+        let flags = ModifierFlags.current
+        defer { ControlsTab.shortcuts[id] = original; ModifierFlags.current = flags }
+        ControlsTab.shortcuts[id] = ATShortcut(Shortcut(keyEquivalent: "⌃⇧")!, id)
+        openForWindowCommands()
+        ControlsTab.shortcutsActionsTriggered = []
+        changeModifiers([held, .control], at: 200)
+        XCTAssertTrue(ControlsTab.shortcutsActionsTriggered.isEmpty)
+        changeModifiers([held, .control, .shift], at: 300)
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, [id])
+        changeModifiers([held, .control, .shift, .command], at: 400)
+        changeModifiers([held, .control, .shift], at: 500)
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, [id])
+        changeModifiers([held, .shift], at: 600)
+        changeModifiers([held, .shift, .control], at: 700)
+        XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, [id, id])
     }
 
     private func release(at timestamp: UInt64, deliver: Bool = true) {
@@ -577,9 +722,9 @@ final class KeyboardEventsUtilsTests: XCTestCase {
     func testTwoPhysicalCommandsRetainTheirOwnTargetsAcrossCatalogueChanges() throws {
         let session = openForWindowCommands()
         ModifierReleaseLog.recordKeyDown(w, held, timestamp: 110)
-        session.selectedTarget = "second"
+        session.select(index: 0, id: "second", from: .keyboard)
         ModifierReleaseLog.recordKeyDown(q, held, timestamp: 120)
-        session.selectedTarget = "new neighbour"
+        session.select(index: 0, id: "new neighbour", from: .keyboard)
         release(at: 130)
         try postKey(w, at: 110)
         XCTAssertNotNil(SwitcherSession.current)
@@ -644,7 +789,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
     func testCustomBindingsRespectTheCurrentHoldAndDoNothingOrSearchHasNoPendingCommands() throws {
         let original = ControlsTab.shortcuts
         defer { ControlsTab.shortcuts = original; resetState() }
-        ControlsTab.shortcuts["closeWindowShortcut"] = try ATShortcut(XCTUnwrap(Shortcut(keyEquivalent: "⌃a")), "closeWindowShortcut", .local, .down)
+        ControlsTab.shortcuts["closeWindowShortcut"] = try ATShortcut(XCTUnwrap(Shortcut(keyEquivalent: "⌃a")), "closeWindowShortcut")
         let session = openForWindowCommands()
         ModifierReleaseLog.recordKeyDown(w, held, timestamp: 110)
         ModifierReleaseLog.recordKeyDown(0, held, timestamp: 111)
@@ -655,8 +800,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
         XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["closeWindowShortcut", "holdShortcut"])
         for style: ShortcutStylePreference in [.doNothingOnRelease, .searchOnRelease] {
             Preferences.shortcutStyle = style
-            SwitcherSession.current = session
-            ModifierReleaseLog.trackWindowCommands(in: session, since: 200)
+            ModifierReleaseLog.trackHoldCommands(in: session, since: 200)
             ModifierReleaseLog.recordKeyDown(q, held, timestamp: 210)
             XCTAssertNil(ModifierReleaseLog.windowCommandAwaited())
         }
@@ -685,7 +829,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
         ModifierReleaseLog.recordKeyDown(w, held, timestamp: 110)
         XCTAssertNil(ModifierReleaseLog.windowCommandAwaited(before: tabChord))
         _ = ModifierReleaseLog.claimPress(tabChord, holdModifiers: UInt32(optionKey))
-        session.selectedTarget = "next"
+        session.select(index: 0, id: "next", from: .keyboard)
         ModifierReleaseLog.didNavigate(to: "next", at: nil)
         ModifierReleaseLog.recordKeyDown(q, held, timestamp: 130)
         ModifierReleaseLog.didNavigate(to: "arrow pick", at: 120)
@@ -700,7 +844,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
         defer { ControlsTab.shortcuts = original }
         let flags: NSEvent.ModifierFlags = [.option, .control]
         for (key, action, binding) in [(w, "closeWindowShortcut", "⌃w"), (q, "quitAppShortcut", "⌃q")] {
-            ControlsTab.shortcuts[action] = try ATShortcut(XCTUnwrap(Shortcut(keyEquivalent: binding)), action, .local, .down)
+            ControlsTab.shortcuts[action] = try ATShortcut(XCTUnwrap(Shortcut(keyEquivalent: binding)), action)
             let session = openForWindowCommands()
             ModifierReleaseLog.recordKeyDown(48, held, timestamp: 105)
             handleModifierChange(flags, ModifierReleaseLog.record(flags, timestamp: 108))
@@ -709,7 +853,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
             try postKey(key, flags: flags, at: 110)
             XCTAssertTrue(ShortcutActions.windowCommandTargets.isEmpty, action)
             _ = ModifierReleaseLog.claimPress(tabChord, holdModifiers: UInt32(optionKey))
-            session.selectedTarget = "after Tab"
+            session.select(index: 0, id: "after Tab", from: .keyboard)
             ModifierReleaseLog.didNavigate(to: session.selectedTarget, at: nil)
             KeyboardEventsTestable.drainHotkeys()
             XCTAssertEqual(ShortcutActions.windowCommandTargets, ["after Tab"], action)
@@ -782,9 +926,9 @@ final class KeyboardEventsUtilsTests: XCTestCase {
         let original = ControlsTab.shortcuts
         defer { ControlsTab.shortcuts = original; resetState() }
         ControlsTab.shortcuts.removeValue(forKey: "cancelShortcut")
-        ControlsTab.shortcuts["closeWindowShortcut"] = try ATShortcut(XCTUnwrap(Shortcut(keyEquivalent: "⎋")), "closeWindowShortcut", .local, .down)
+        ControlsTab.shortcuts["closeWindowShortcut"] = try ATShortcut(XCTUnwrap(Shortcut(keyEquivalent: "⎋")), "closeWindowShortcut")
         openForWindowCommands()
-        ModifierReleaseLog.recordAbsorbedCommand(escapeKeycode, [.option, .capsLock], timestamp: 110)
+        _ = ModifierReleaseLog.recordEscape([.option, .capsLock], hidTimestamp: 110, sourcePID: 1)
         release(at: 120)
         handleKeyboardEvent(nil, nil, escapeKeycode, [.option, .capsLock], false, nil, timestamp: 110)
         XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["closeWindowShortcut", "holdShortcut"])
@@ -809,7 +953,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
     func testNoObservationAfterTheHoldEndedCannotCloseAReplacement() throws {
         let session = openForWindowCommands()
         release(at: 120, deliver: false)
-        session.selectedTarget = "replacement"
+        session.select(index: 0, id: "replacement", from: .keyboard)
         try postKey(w, at: 110)
         handleKeyboardEvent(nil, nil, nil, [], false)
         XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["holdShortcut"])
@@ -817,7 +961,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
     }
 
     private func resetState() {
-        SwitcherSession.current = nil
+        SwitcherSession.current?.close()
         Preferences.shortcutStyle = .focusOnRelease
         ControlsTab.shortcuts.values.forEach { $0.state = .up }
         ControlsTab.shortcutsActionsTriggered = []
@@ -831,7 +975,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
     func testEscapeFiresCancelShortcutWhileSwitcherActiveWithOptionHeld() throws {
         resetState()
         // Set up: switcher is open, Option still held (the original bug repro).
-        SwitcherSession.current = SwitcherSession()
+        SwitcherSession.open()
         ModifierFlags.current = [.option]
         handleKeyboardEvent(nil, nil, escapeKeycode, [.option], false)
         XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, ["cancelShortcut"])
@@ -839,7 +983,7 @@ final class KeyboardEventsUtilsTests: XCTestCase {
 
     func testEscapeDoesNothingWhenSwitcherIsClosed() throws {
         resetState()
-        SwitcherSession.current = nil
+        SwitcherSession.current?.close()
         ModifierFlags.current = []
         handleKeyboardEvent(nil, nil, escapeKeycode, [], false)
         XCTAssertEqual(ControlsTab.shortcutsActionsTriggered, [])

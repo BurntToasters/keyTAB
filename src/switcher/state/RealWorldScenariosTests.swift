@@ -38,9 +38,9 @@ final class RealWorldScenariosTests: XCTestCase {
         }
 
         func windowState(isTabbed: Bool = false) -> WindowState {
-            WindowState(id: "wid-\(wid)", isPhantom: false, isWindowlessApp: false, isFullscreen: isFullscreen,
-                isMinimized: isMinimized, isTabbed: isTabbed, isOnAllSpaces: false, spaceIds: spaceIds,
-                spaceIndexes: [], lastFocusOrder: 0, creationOrder: 0, title: title)
+            WindowState(isPhantom: false, isWindowlessApp: false, isFullscreen: isFullscreen,
+                isMinimized: isMinimized, isTabbed: isTabbed, spaceIds: spaceIds,
+                title: title)
         }
 
         /// Project this capture into the replay harness's model record (`ReplayScenariosTests`), so replay
@@ -52,11 +52,9 @@ final class RealWorldScenariosTests: XCTestCase {
         func modelWindow(spaceIds: [UInt64]? = nil, spaceIsBorrowed: Bool = false,
                          isFullscreenMirrored: Bool = false, lastFocusOrder: Int = 0,
                          hasThumbnail: Bool = true) -> TrackedWindow {
-            TrackedWindow(id: "wid-\(wid)", wid: wid, pid: pid, title: title, size: size, position: position,
-                spaceIds: spaceIds ?? self.spaceIds, spaceIndexes: [], isOnAllSpaces: false,
-                spaceIsBorrowed: spaceIsBorrowed, isFullscreen: isFullscreen,
-                isFullscreenMirrored: isFullscreenMirrored, isMinimized: isMinimized, isMainWindow: false,
-                isWindowlessApp: false, cgsPhantomLatch: false, lastFocusOrder: lastFocusOrder,
+            TrackedWindow(key: .init(wid: wid, pid: pid), title: title, size: size, position: position,
+                placement: SpacePlacement(spaceIds ?? self.spaceIds), fullscreen: isFullscreenMirrored ? .mirrored : .init(observed: isFullscreen), isMinimized: isMinimized, isMainWindow: false,
+                cgsPhantomLatch: false, lastFocusOrder: lastFocusOrder,
                 creationOrder: Int(wid), hasThumbnail: hasThumbnail)
         }
     }
@@ -537,15 +535,14 @@ final class RealWorldScenariosTests: XCTestCase {
         var s = TrackedWindowState()
         let captured = [Self.finderTabLyingAboutItsWindowActiveA, Self.finderTabLyingAboutItsWindowActiveB]
             + Self.finderTabLyingAboutItsWindowTabsA + Self.finderTabLyingAboutItsWindowTabsB
-        s.windows = captured.enumerated().map { i, c in
-            TrackedWindow(id: "wid-\(c.wid)", wid: c.wid, pid: c.pid, title: c.title, size: c.size,
-                position: c.position, spaceIds: c.spaceIds, spaceIndexes: [], isOnAllSpaces: false,
-                spaceIsBorrowed: false, isFullscreen: false, isFullscreenMirrored: false, isMinimized: false,
-                isMainWindow: false, isWindowlessApp: false, cgsPhantomLatch: false, lastFocusOrder: i,
+        s.windows = TrackedWindows(captured.enumerated().map { i, c in
+            TrackedWindow(key: .init(wid: c.wid, pid: c.pid), title: c.title, size: c.size,
+                position: c.position, placement: SpacePlacement(c.spaceIds), fullscreen: .init(observed: false), isMinimized: false,
+                isMainWindow: false, cgsPhantomLatch: false, lastFocusOrder: i,
                 creationOrder: Int(c.wid), hasThumbnail: true)
-        }
-        s.apps[1357] = TrackedApp(state: ApplicationState(pid: 1357, bundleIdentifier: "com.apple.finder",
-            localizedName: "Finder", isHidden: false), isActive: true)
+        })
+        s.apps[1357] = ApplicationState(pid: 1357, bundleIdentifier: "com.apple.finder",
+            localizedName: "Finder", isHidden: false)
         s.frontmostPid = 1357
         s.visibleSpaces = [3]
         s.currentSpaceId = 3
@@ -644,7 +641,7 @@ final class RealWorldScenariosTests: XCTestCase {
         let active = Self.terminalMerge4Tabs[0]
         let m = TabGroupResolver.matchSiblings(active: active.tabWindow(), axTitles: active.axTabTitles!,
             sameAppWindows: Self.terminalMerge4Tabs.map { $0.tabWindow() })
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [29328], matchedWids: [],
+        XCTAssertEqual(m, SiblingMatch(activeWid: 29328, matchedWids: [],
             untrackedTitles: ["~", "~", "~"], toUntabWids: []))
         // Geometry forms the group (`testMergedTabsFormAGroupFromNothingButTheTabCount`), which writes the
         // link — and `positionsCompatible`'s link bypass then makes this path agree, so the group is stable
@@ -653,7 +650,7 @@ final class RealWorldScenariosTests: XCTestCase {
         let linked = TabGroupResolver.matchSiblings(active: active.tabWindow(tabbedSiblingWids: group),
             axTitles: active.axTabTitles!,
             sameAppWindows: Self.terminalMerge4Tabs.map { $0.tabWindow(isTabbed: true, tabbedSiblingWids: group) })
-        XCTAssertEqual(linked, SiblingMatch(siblingWids: group, matchedWids: [29326, 29321, 29320],
+        XCTAssertEqual(linked, SiblingMatch(activeWid: group[0], matchedWids: [29326, 29321, 29320],
             untrackedTitles: [], toUntabWids: []))
     }
 
@@ -672,7 +669,7 @@ final class RealWorldScenariosTests: XCTestCase {
         let active = Self.finderActive4Tabs
         let m = TabGroupResolver.matchSiblings(active: active.tabWindow(), axTitles: active.axTabTitles!,
             sameAppWindows: [active.tabWindow()])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [29304], matchedWids: [],
+        XCTAssertEqual(m, SiblingMatch(activeWid: 29304, matchedWids: [],
             untrackedTitles: ["QRHYWK4QHQ", "keytab", "keytab"], toUntabWids: []))
     }
 
@@ -696,22 +693,21 @@ final class RealWorldScenariosTests: XCTestCase {
         // re-triggers tab reconcile per event and churned the group in AltTab #5830. Pins the id→action map against
         // the real burst.
         let actions = Self.removedFromSpaceStorm.map { raw -> WsEventRouting.Action? in
-            WsEventRouting.notification(raw.id).map { WsEventRouting.action(for: $0) }
+            decode(raw.id, raw.wid)
         }
-        XCTAssertEqual(actions[0], .updateGeometry)          // 807 windowResized
-        XCTAssertEqual(actions[3], .refreshVisibility)       // 816 windowOrderedOut
-        XCTAssertEqual(actions[6], .updateSpaceMembership)   // 1326 windowRemovedFromSpace
+        XCTAssertEqual(actions[0], .geometry(28160, resized: true))          // 807 windowResized
+        XCTAssertEqual(actions[3], .orderedOut(28159))       // 816 windowOrderedOut
+        XCTAssertEqual(actions[6], .membership(28159, space: 1, added: false))   // 1326 windowRemovedFromSpace
         XCTAssertTrue(Self.removedFromSpaceStorm.filter { $0.id == 1326 }
-            .allSatisfy { WsEventRouting.action(for: WsEventRouting.notification($0.id)!) == .updateSpaceMembership })
+            .allSatisfy { decode($0.id, $0.wid) == .membership($0.wid, space: 1, added: false) })
     }
 
     func testTabbedWindowMovedBetweenSpacesRouting() {
         // Moving a tabbed window to another Space = leave (1326) + join (1325). Both route to
         // `.updateSpaceMembership` and carry (spaceId, wid) in the payload, so membership updates without a
         // follow-up CGS query. This is the event pair that fires reconcile so the group follows the move.
-        for (id, _, _) in Self.tabbedWindowMovedBetweenSpaces {
-            let n = WsEventRouting.notification(id)!
-            XCTAssertEqual(WsEventRouting.action(for: n), .updateSpaceMembership)
+        for (id, space, wid) in Self.tabbedWindowMovedBetweenSpaces {
+            XCTAssertEqual(decode(id, wid, space), .membership(wid, space: space, added: id == 1325))
         }
     }
 
@@ -1529,7 +1525,7 @@ final class RealWorldScenariosTests: XCTestCase {
         // for the outgoing active — both Space-membership, no focus event. Pins that the incoming tab arrives
         // via discovery, so it must be fronted explicitly (nothing else will bump its MRU).
         for e in Self.fullscreenTabSwitchEvents {
-            XCTAssertEqual(WsEventRouting.action(for: WsEventRouting.notification(e.id)!), .updateSpaceMembership)
+            XCTAssertEqual(decode(e.id, e.wid, e.space), .membership(e.wid, space: e.space, added: e.id == 1325))
         }
         XCTAssertEqual(Self.fullscreenTabSwitchEvents.filter { $0.id == 1325 }.map { $0.wid }, [70211, 70212])
         XCTAssertEqual(Self.fullscreenTabSwitchEvents.filter { $0.id == 1326 }.map { $0.wid }, [70217])
@@ -1675,7 +1671,7 @@ final class RealWorldScenariosTests: XCTestCase {
         // dragged-out tab from its group now that a Space-join is treated as a tab switch by default.
         let joiner = Self.dragOutStandaloneWindow.tabWindow()
         let prevRep = Self.dragOutRemainingGroup[0].tabWindow()
-        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), true)
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), .detached)
     }
 
     func testDragOutVerdictConfirmsTheRealTabSwitchAsASwitch() {
@@ -1683,7 +1679,7 @@ final class RealWorldScenariosTests: XCTestCase {
         // frame settles it matches the outgoing active's ⇒ a switch, membership stays.
         let joiner = Self.finderTabSwitchIncomingSettled.tabWindow()
         let prevRep = Self.finderTabSwitchOutgoing.tabWindow()
-        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), false)
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: joiner, previousRepresentative: prevRep), .keepGrouped)
     }
 
     func testDragOutVerdictUndecidedWhileTheIncomingFrameIsStale() {
@@ -1694,7 +1690,7 @@ final class RealWorldScenariosTests: XCTestCase {
         // re-checked rather than trusted once.
         let staleJoiner = Self.finderTabSwitchIncomingStale.tabWindow()
         let prevRep = Self.finderTabSwitchOutgoing.tabWindow()
-        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: staleJoiner, previousRepresentative: prevRep), true,
+        XCTAssertEqual(TabGroupResolver.dragOutVerdict(joiner: staleJoiner, previousRepresentative: prevRep), .detached,
                        "a stale frame reads as a drag-out — the 0.4s re-check delay exists to outlive ~215ms of staleness")
     }
 
@@ -1716,7 +1712,7 @@ final class RealWorldScenariosTests: XCTestCase {
             axTitles: Self.finderGitActive.axTabTitles!,
             sameAppWindows: [Self.finderGitActive.tabWindow(), Self.finderKeytabInactiveTab.tabWindow(),
                 Self.finderMoviesStandalone.tabWindow()])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [4001, 4002], matchedWids: [4002],
+        XCTAssertEqual(m, SiblingMatch(activeWid: 4001, matchedWids: [4002],
             untrackedTitles: [], toUntabWids: []))
     }
 
@@ -1734,7 +1730,7 @@ final class RealWorldScenariosTests: XCTestCase {
             size: CGSize(width: 920, height: 436), position: CGPoint(x: 128, y: 128), spaceIds: [3])
         let m = TabGroupResolver.matchSiblings(active: activeTab.tabWindow(), axTitles: activeTab.axTabTitles!,
             sameAppWindows: [activeTab.tabWindow(), newWindow.tabWindow()])
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [42233], matchedWids: [],
+        XCTAssertEqual(m, SiblingMatch(activeWid: 42233, matchedWids: [],
             untrackedTitles: ["keytab"], toUntabWids: []))
     }
 
@@ -1806,7 +1802,7 @@ final class RealWorldScenariosTests: XCTestCase {
         let m = TabGroupResolver.matchSiblings(active: Self.twoGroupsSameApp[0].tabWindow(),
             axTitles: ["Untitled", "Untitled 2", "Untitled 3"],
             sameAppWindows: Self.twoGroupsSameApp.map { $0.tabWindow() })
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [30543, 30542], matchedWids: [30542],
+        XCTAssertEqual(m, SiblingMatch(activeWid: 30543, matchedWids: [30542],
             untrackedTitles: ["Untitled"], toUntabWids: []))
     }
 
@@ -1815,7 +1811,14 @@ final class RealWorldScenariosTests: XCTestCase {
         let m = TabGroupResolver.matchSiblings(active: Self.twoGroupsSameApp[2].tabWindow(),
             axTitles: ["Untitled 7", "Untitled 9"],
             sameAppWindows: Self.twoGroupsSameApp.map { $0.tabWindow() })
-        XCTAssertEqual(m, SiblingMatch(siblingWids: [30561, 30537], matchedWids: [30537],
+        XCTAssertEqual(m, SiblingMatch(activeWid: 30561, matchedWids: [30537],
             untrackedTitles: [], toUntabWids: []))
     }
+}
+
+private func decode(_ id: UInt32, _ wid: UInt32, _ space: UInt64 = 1) -> WsEventRouting.Action? {
+    if id == 1325 || id == 1326 {
+        return [space, UInt64(wid)].withUnsafeBytes { WsEventRouting.decode(id, from: $0) }
+    }
+    return withUnsafeBytes(of: wid) { WsEventRouting.decode(id, from: $0) }
 }

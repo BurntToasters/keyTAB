@@ -236,6 +236,70 @@ final class CoalescedWorkTests: XCTestCase {
         }
     }
 
+    func testFocusDuringTheSettledSpaceReadPreservesTheFullscreenUpdate() {
+        for entering in [true, false] {
+            let queue = Queue()
+            var state = visibilityState(true)
+            state.windows[0].fullscreen = .init(observed: !entering)
+            var batches = [Set<CGWindowID>]()
+            var finishes = [() -> Void]()
+            let reads = BatchCoalescer<CGWindowID>(enqueue: { queue.enqueue(0, $0) }) { batch, finish in
+                batches.append(batch)
+                finishes.append(finish)
+            }
+            for effect in WindowEventReducer.reduce(&state, .spaceChangeSettled) {
+                if case .queryWindowServerState(let wids) = effect { reads.request(Set(wids)) }
+            }
+            guard !queue.jobs.isEmpty else { return XCTFail("Missing settled Space read") }
+            queue.runNext()
+            let focus = ReducerInput.attentionCommitted(wid: 1, observed: 1, at: 1)
+            reads.invalidate(for: focus)
+            _ = WindowEventReducer.reduce(&state, focus)
+            XCTAssertFalse(reads.accepts(1))
+            finishes.removeFirst()()
+            guard queue.jobs.count == 1 else { return XCTFail("Focus discarded the only fullscreen update") }
+            queue.runNext()
+            XCTAssertEqual(batches, [[1], [1]])
+            if reads.accepts(1) {
+                let snapshot = WsWindowSnapshot(wid: 1, position: .zero, size: CGSize(width: 800, height: 600),
+                    isFullscreen: entering, isVisible: true)
+                _ = WindowEventReducer.reduce(&state, .windowServerStateRead([snapshot]))
+            }
+            finishes.removeFirst()()
+            XCTAssertEqual(state.window(1)?.isFullscreen, entering)
+            reads.invalidate(for: focus)
+            XCTAssertTrue(queue.jobs.isEmpty)
+        }
+    }
+
+    func testFocusRetriesOnlyOutstandingRowsAndRemovalCancelsTheRetry() {
+        let queue = Queue()
+        var finishes = [() -> Void]()
+        var batches = [Set<CGWindowID>]()
+        let reads = BatchCoalescer<CGWindowID>(enqueue: { queue.enqueue(0, $0) }) { batch, finish in
+            batches.append(batch)
+            finishes.append(finish)
+        }
+        reads.request([1, 2, 3])
+        queue.runNext()
+        reads.request([2, 4])
+        reads.invalidate(for: .attentionCommitted(wid: 1, observed: 2, at: 1))
+        reads.invalidate(for: .attentionCommitted(wid: 1, observed: 5, at: 2))
+        XCTAssertFalse(reads.accepts(1))
+        XCTAssertFalse(reads.accepts(2))
+        XCTAssertTrue(reads.accepts(3))
+        reads.cancel(2)
+        finishes.removeFirst()()
+        queue.runNext()
+        XCTAssertEqual(batches, [[1, 2, 3], [1, 4]])
+        reads.invalidate(for: .attentionCommitted(wid: 1, observed: 1, at: 3))
+        finishes.removeFirst()()
+        reads.cancel(1)
+        queue.runNext()
+        XCTAssertEqual(batches.count, 2)
+        XCTAssertTrue(queue.jobs.isEmpty)
+    }
+
     func testLifecycleSpaceAndAttentionFenceReadsButGeometryDoesNot() {
         XCTAssertEqual(ReducerInput.windowDestroyed(wid: 1).invalidatedWindowStateReads, [1])
         XCTAssertEqual(ReducerInput.livenessConfirmedDead(wid: 1).invalidatedWindowStateReads, [1])
@@ -247,16 +311,16 @@ final class CoalescedWorkTests: XCTestCase {
 
     private func visibilityState(_ visible: Bool) -> TrackedWindowState {
         var state = TrackedWindowState()
-        var window = TrackedWindow(id: "wid-1", wid: 1, pid: 42, title: "A",
+        var window = TrackedWindow(key: .init(wid: 1, pid: 42), title: "A",
             size: CGSize(width: 800, height: 600), position: .zero,
-            spaceIds: [1], spaceIndexes: [1], isOnAllSpaces: false, spaceIsBorrowed: false,
-            isFullscreen: false, isFullscreenMirrored: false, isMinimized: false, isMainWindow: true,
-            isWindowlessApp: false, cgsPhantomLatch: false, lastFocusOrder: 0,
+            placement: SpacePlacement([1], indexById: Dictionary(uniqueKeysWithValues: zip([1], [1]))),
+            fullscreen: .init(observed: false), isMinimized: false, isMainWindow: true,
+            cgsPhantomLatch: false, lastFocusOrder: 0,
             creationOrder: 0, hasThumbnail: true)
         window.isOrderedIn = visible
-        state.windows = [window]
-        state.apps[42] = TrackedApp(state: ApplicationState(pid: 42, bundleIdentifier: "test.app",
-            localizedName: "Test", isHidden: false), isActive: true)
+        state.windows = TrackedWindows([window])
+        state.apps[42] = ApplicationState(pid: 42, bundleIdentifier: "test.app",
+            localizedName: "Test", isHidden: false)
         state.visibleSpaces = [1]
         state.currentSpaceId = 1
         state.spaceIndexById = [1: 1]
