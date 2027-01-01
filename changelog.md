@@ -1,5 +1,11 @@
 # KeyTab changelog
 
+## 1.0.5
+
+KeyTab 1.0.5 is based on AltTab 11.13.0.
+
+* Restored the outlined menu bar icon as the default. If you chose an icon in Settings, KeyTab keeps your choice.
+
 ## 1.0.4
 
 KeyTab 1.0.4 is based on AltTab 11.13.0.

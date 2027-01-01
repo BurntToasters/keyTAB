@@ -2,7 +2,7 @@ import Foundation
 
 enum MenubarIconPreference: Int, CaseIterable {
     case outlined, filled, colored
-    static let defaultIcon = Self.filled
+    static let defaultIcon = Self.outlined
     static let displayOrder = [defaultIcon] + allCases.filter { $0 != defaultIcon }
     var asset: String { "menubar-\(rawValue)" }
     var isTemplate: Bool { self != .colored }
